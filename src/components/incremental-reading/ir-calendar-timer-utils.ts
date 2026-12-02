@@ -1,5 +1,7 @@
 import type { IRCalendarActiveReadingTimerState } from "../../stores/ir-calendar-timer-store";
 
+export const IR_CALENDAR_TIMER_TICK_MS = 1000;
+
 export function formatTimerDuration(totalSeconds: number): string {
 	const safeSeconds = Math.max(0, Math.floor(totalSeconds));
 	const hours = Math.floor(safeSeconds / 3600);

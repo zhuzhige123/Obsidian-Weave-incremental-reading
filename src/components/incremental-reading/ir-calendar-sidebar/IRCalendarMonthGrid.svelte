@@ -1,10 +1,10 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import ObsidianIcon from '../../ui/ObsidianIcon.svelte';
   import {
     getMondayFirstWeekdayIndex,
     type IRCalendarViewMode,
   } from '../ir-calendar-date';
+  import type { ScheduleItemTypeBadge } from '../../../services/incremental-reading/IRCalendarScheduleItemTypeBadge';
   import type {
     IRCalendarDayVisualState,
     IRCalendarMonthDay,
@@ -18,8 +18,7 @@
     today: Date;
     selectedDate: Date;
     isSameDay: (left: Date, right: Date) => boolean;
-    getHeatLevel: (date: Date) => number;
-    getHeatDots: (date: Date) => number[];
+    getDayTypeDots: (date: Date) => ScheduleItemTypeBadge[];
     getCalendarDayVisualState: (date: Date) => IRCalendarDayVisualState;
     getCalendarDayCellTitle: (dayState: IRCalendarDayVisualState) => string;
     onSelectDay: (date: Date) => void;
@@ -32,8 +31,7 @@
     today,
     selectedDate,
     isSameDay,
-    getHeatLevel,
-    getHeatDots,
+    getDayTypeDots,
     getCalendarDayVisualState,
     getCalendarDayCellTitle,
     onSelectDay,
@@ -125,8 +123,8 @@
     {#each monthDays as { date, otherMonth }}
       {@const isToday = isSameDay(date, today)}
       {@const isSelected = isSameDay(date, selectedDate)}
-      {@const heatLevel = getHeatLevel(date)}
       {@const dayState = getCalendarDayVisualState(date)}
+      {@const typeDots = getDayTypeDots(date)}
       {@const weekday = viewMode === 'one-row' ? getDayWeekdayLabel(date) : null}
       <button
         class="day-cell clickable-icon"
@@ -147,35 +145,15 @@
         }}
         title={getCalendarDayCellTitle(dayState)}
       >
-        <span class="day-surface" aria-hidden="true"></span>
         {#if weekday}
           <span class="day-weekday" class:weekend={weekday.isWeekend} aria-hidden="true">
             {weekday.label}
           </span>
         {/if}
         <span class="day-number">{date.getDate()}</span>
-        {#if dayState.isFullyCompleted}
-          <span class="day-complete-icon" aria-hidden="true">
-            <ObsidianIcon name="check" size={12} />
-          </span>
-        {:else if dayState.hasTasks}
-          <span
-            class="day-status-chip"
-            class:neutral={!dayState.isTodayPending && !dayState.isOverduePending}
-            class:warn={dayState.isTodayPending}
-            class:danger={dayState.isOverduePending}
-            aria-hidden="true"
-          >
-            {#if dayState.isOverduePending}
-              <ObsidianIcon name="x" size={10} />
-            {:else}
-              <span class="day-status-dot"></span>
-            {/if}
-          </span>
-        {/if}
         <span class="heat-dot-row" aria-hidden="true">
-          {#each getHeatDots(date) as dotIndex}
-            <span class="heat-dot level-{heatLevel}" data-dot-index={dotIndex}></span>
+          {#each typeDots as type}
+            <span class="heat-dot" data-type={type}></span>
           {/each}
         </span>
       </button>

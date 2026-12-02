@@ -168,7 +168,7 @@ function buildUserMessage(
 		case "reader_interop_unavailable":
 			return rawMessage && rawMessage !== "未知错误"
 				? rawMessage
-				: "导入 EPUB 目录需要启用并更新 Weave EPUB 阅读器插件";
+				: "导入 EPUB 目录需要启用并更新 Weave Reader 插件";
 		default:
 			return rawMessage && rawMessage !== "未知错误"
 				? `EPUB 处理失败：${rawMessage}`

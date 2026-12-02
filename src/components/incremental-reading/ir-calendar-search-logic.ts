@@ -24,7 +24,15 @@ export interface IRCalendarSearchContext {
 	/** Child point id → parent reading-point title (for free-text search). */
 	parentTitleByMaterialId?: Record<string, string>;
 	resolveCanonicalDeckId: (deckId: string) => string;
+	/** Path-key → material; built once per context, avoids O(M) find per row. */
+	readingMaterialByPath?: Map<string, ReadingMaterial>;
+	/** Source path → frontmatter; filled lazily during a search pass. */
+	frontmatterBySourcePath?: Map<string, Record<string, unknown>>;
+	/** Canonical deck id → display name. */
+	deckNameByCanonicalId?: Map<string, string>;
 }
+
+const EMPTY_FRONTMATTER: Record<string, unknown> = Object.freeze({});
 
 function formatFrontmatterSearchValue(value: unknown): string {
 	if (value === null || value === undefined) {
@@ -205,6 +213,11 @@ export function getScheduleItemDeckName(
 		return "";
 	}
 
+	const indexedName = ctx.deckNameByCanonicalId?.get(deckId);
+	if (indexedName !== undefined) {
+		return indexedName;
+	}
+
 	const matchedDeck = ctx.irDecks.find(
 		(deck) => ctx.resolveCanonicalDeckId(deck.id) === deckId,
 	);
@@ -224,26 +237,44 @@ export function getScheduleItemSourceTFile(
 export function getScheduleItemFrontmatter(
 	material: ScheduleItem,
 	app: App,
+	cache?: Map<string, Record<string, unknown>>,
 ): Record<string, unknown> {
-	const file = getScheduleItemSourceTFile(material, app);
-	if (!file || file.extension !== "md") {
-		return {};
+	const sourcePath = String(material.sourceFile || "").trim();
+	if (!sourcePath) {
+		return EMPTY_FRONTMATTER;
 	}
 
-	return (
+	const cached = cache?.get(sourcePath);
+	if (cached) {
+		return cached;
+	}
+
+	const file = getScheduleItemSourceTFile(material, app);
+	if (!file || file.extension !== "md") {
+		cache?.set(sourcePath, EMPTY_FRONTMATTER);
+		return EMPTY_FRONTMATTER;
+	}
+
+	const frontmatter =
 		(app.metadataCache.getFileCache(file)?.frontmatter as
 			| Record<string, unknown>
-			| undefined) || {}
-	);
+			| undefined) || EMPTY_FRONTMATTER;
+	cache?.set(sourcePath, frontmatter);
+	return frontmatter;
 }
 
 export function getReadingMaterialByPath(
 	filePath: string,
 	readingMaterials: ReadingMaterial[],
+	readingMaterialByPath?: Map<string, ReadingMaterial>,
 ): ReadingMaterial | undefined {
 	const normalizedPath = normalizeSourcePathKey(filePath);
 	if (!normalizedPath) {
 		return undefined;
+	}
+
+	if (readingMaterialByPath) {
+		return readingMaterialByPath.get(normalizedPath);
 	}
 
 	return readingMaterials.find(
@@ -287,10 +318,15 @@ export function getScheduleItemSearchText(
 	material: ScheduleItem,
 	ctx: IRCalendarSearchContext,
 ): string {
-	const frontmatter = getScheduleItemFrontmatter(material, ctx.app);
+	const frontmatter = getScheduleItemFrontmatter(
+		material,
+		ctx.app,
+		ctx.frontmatterBySourcePath,
+	);
 	const readingMaterial = getReadingMaterialByPath(
 		material.sourceFile,
 		ctx.readingMaterials,
+		ctx.readingMaterialByPath,
 	);
 	const readingId = formatFrontmatterSearchValue(
 		frontmatter["weave-reading-id"] ?? readingMaterial?.uuid ?? "",
@@ -392,7 +428,11 @@ export function matchesSearchQueryForMaterial(
 	}
 
 	if (query.yamlFilters.length > 0) {
-		const frontmatter = getScheduleItemFrontmatter(material, ctx.app);
+		const frontmatter = getScheduleItemFrontmatter(
+			material,
+			ctx.app,
+			ctx.frontmatterBySourcePath,
+		);
 		const matchesYaml = query.yamlFilters.every((filter) => {
 			const rawValue = frontmatter[filter.key];
 			if (rawValue === undefined || rawValue === null) {
@@ -513,10 +553,8 @@ export function getSearchableScheduleEntries(params: {
 }
 
 export function getMatchedSearchEntries(params: {
-	materialsByDate: Map<string, ScheduleItem[]>;
-	pinnedByDate: Map<string, ScheduleItem[]>;
+	searchableEntries: IRCalendarSearchResultEntry[];
 	parsedSearchQuery: SearchQuery | null;
-	matchesActiveDeckFilter: (item: ScheduleItem) => boolean;
 	matchesActiveTagFilter: (item: ScheduleItem) => boolean;
 	searchContext: IRCalendarSearchContext;
 }): IRCalendarSearchResultEntry[] {
@@ -525,14 +563,42 @@ export function getMatchedSearchEntries(params: {
 		return [];
 	}
 
-	return getSearchableScheduleEntries({
-		materialsByDate: params.materialsByDate,
-		pinnedByDate: params.pinnedByDate,
-		matchesActiveDeckFilter: params.matchesActiveDeckFilter,
-	}).filter(
+	return params.searchableEntries.filter(
 		(entry) =>
 			params.matchesActiveTagFilter(entry.item) &&
 			matchesSearchQueryForMaterial(entry.item, query, params.searchContext),
+	);
+}
+
+export function searchQueryNeedsReadingPointTags(
+	query: SearchQuery | null,
+): boolean {
+	if (!query) {
+		return false;
+	}
+	return query.tags.length > 0 || query.excludeTags.length > 0;
+}
+
+export function collectSearchAvailableYamlKeys(
+	entries: IRCalendarSearchResultEntry[],
+	ctx: IRCalendarSearchContext,
+): string[] {
+	const keys = new Set<string>();
+	for (const entry of entries) {
+		for (const key of Object.keys(
+			getScheduleItemFrontmatter(
+				entry.item,
+				ctx.app,
+				ctx.frontmatterBySourcePath,
+			),
+		)) {
+			if (key) {
+				keys.add(key);
+			}
+		}
+	}
+	return Array.from(keys).sort((left, right) =>
+		left.localeCompare(right, "zh-CN"),
 	);
 }
 
@@ -601,6 +667,23 @@ export function buildIRCalendarSearchContext(params: {
 	parentTitleByMaterialId?: Record<string, string>;
 	resolveCanonicalDeckId: (deckId: string) => string;
 }): IRCalendarSearchContext {
+	const readingMaterialByPath = new Map<string, ReadingMaterial>();
+	for (const material of params.readingMaterials) {
+		const pathKey = normalizeSourcePathKey(material.filePath);
+		if (pathKey && !readingMaterialByPath.has(pathKey)) {
+			readingMaterialByPath.set(pathKey, material);
+		}
+	}
+
+	const deckNameByCanonicalId = new Map<string, string>();
+	for (const deck of params.irDecks) {
+		const canonicalId = params.resolveCanonicalDeckId(deck.id);
+		if (!canonicalId || deckNameByCanonicalId.has(canonicalId)) {
+			continue;
+		}
+		deckNameByCanonicalId.set(canonicalId, String(deck.name || "").trim());
+	}
+
 	return {
 		app: params.app,
 		readingMaterials: params.readingMaterials,
@@ -608,5 +691,8 @@ export function buildIRCalendarSearchContext(params: {
 		materialTagLabelsById: params.materialTagLabelsById,
 		parentTitleByMaterialId: params.parentTitleByMaterialId,
 		resolveCanonicalDeckId: params.resolveCanonicalDeckId,
+		readingMaterialByPath,
+		frontmatterBySourcePath: new Map(),
+		deckNameByCanonicalId,
 	};
 }

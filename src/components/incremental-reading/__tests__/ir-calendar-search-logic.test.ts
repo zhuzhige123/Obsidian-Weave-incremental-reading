@@ -4,13 +4,17 @@ import { buildScheduleItemFromChunkData } from "../../../services/incremental-re
 import { parseDateRange, parseSearchQuery } from "../../../utils/search-parser";
 import { formatCalendarDateKey } from "../ir-calendar-date";
 import {
+	collectSearchAvailableYamlKeys,
+	getMatchedSearchEntries,
 	getScheduleItemCreatedDate,
 	getScheduleItemDueDate,
 	getScheduleItemModifiedDate,
+	getSearchableScheduleEntries,
 	matchesFolderFilters,
 	matchesPriorityValues,
 	matchesSearchQueryForMaterial,
 	matchesTagFilters,
+	searchQueryNeedsReadingPointTags,
 	type IRCalendarSearchContext,
 } from "../ir-calendar-search-logic";
 
@@ -281,6 +285,64 @@ describe("folder / tag / priority / due / state filters", () => {
 				emptySearchContext,
 			),
 		).toBe(false);
+	});
+});
+
+describe("search hot-path helpers", () => {
+	it("detects when tag filters require reading-point tag map", () => {
+		expect(searchQueryNeedsReadingPointTags(null)).toBe(false);
+		expect(searchQueryNeedsReadingPointTags(parseSearchQuery("hello"))).toBe(
+			false,
+		);
+		expect(searchQueryNeedsReadingPointTags(parseSearchQuery("tag:a"))).toBe(
+			true,
+		);
+		expect(
+			searchQueryNeedsReadingPointTags(parseSearchQuery("-tag:a")),
+		).toBe(true);
+	});
+
+	it("reuses searchable entries for match filtering", () => {
+		const materialsByDate = new Map([
+			[
+				"2026-07-16",
+				[
+					makeScheduleItem({ id: "a", title: "Alpha point" }),
+					makeScheduleItem({ id: "b", title: "Beta point" }),
+				],
+			],
+		]);
+		const searchable = getSearchableScheduleEntries({
+			materialsByDate,
+			pinnedByDate: new Map(),
+			matchesActiveDeckFilter: () => true,
+		});
+		const matched = getMatchedSearchEntries({
+			searchableEntries: searchable,
+			parsedSearchQuery: parseSearchQuery("Alpha"),
+			matchesActiveTagFilter: () => true,
+			searchContext: emptySearchContext,
+		});
+		expect(matched.map((entry) => entry.item.id)).toEqual(["a"]);
+	});
+
+	it("collects yaml keys through frontmatter cache", () => {
+		const frontmatterBySourcePath = new Map<string, Record<string, unknown>>([
+			["Notes/a.md", { topic: "x", status: "draft" }],
+		]);
+		const keys = collectSearchAvailableYamlKeys(
+			[
+				{
+					item: makeScheduleItem({
+						id: "a",
+						sourceFile: "Notes/a.md",
+					}),
+					dateKey: "2026-07-16",
+				},
+			],
+			makeContext({ frontmatterBySourcePath }),
+		);
+		expect(keys).toEqual(["status", "topic"]);
 	});
 });
 

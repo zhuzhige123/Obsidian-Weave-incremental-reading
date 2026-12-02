@@ -1,26 +1,28 @@
 <script lang="ts">
   import EnhancedActivationForm from "./components/EnhancedActivationForm.svelte";
   import EnhancedLicenseStatusCard from "./components/EnhancedLicenseStatusCard.svelte";
+  import LicensePurchaseLink from "./components/LicensePurchaseLink.svelte";
   import {
     getPluginEffectiveLicenseState,
     getPluginActivationRemovalKind,
+    getPluginLocalLicenses,
     removePluginActivation,
   } from "../../utils/plugin-license";
   import { emitWeaveLicenseChanged } from "../../utils/license-sync-bridge";
   import { showObsidianConfirm } from "../../utils/obsidian-confirm";
   import { showNotification } from "../../utils/notifications";
-  import { tr } from "../../utils/i18n";
+  import { writeSystemClipboardText } from "../../utils/system-clipboard";
+  import { PremiumFeatureGuard } from "../../services/premium/PremiumFeatureGuard";
+  import { resolveEffectiveLicenseState } from "../../utils/license-state";
   import {
-    LIFETIME_LICENSE_PAYPAL_READER_PURCHASE_URL,
-    LIFETIME_LICENSE_PURCHASE_URL,
-    WEAVE_SERIES_PAYPAL_PURCHASE_URL,
-  } from "../../config/plugin-runtime";
-  import { ACTIVATION_HELP_TEXT } from "./constants/activation-constants";
-  import { openObsidianWebUrl } from "../../services/obsidian/obsidian-open-web-url";
-  import { Menu } from "obsidian";
+    hasPersistedLicenseRecord,
+    mapPhaseToRuntimeStatus,
+    resolveLicenseUiPhase,
+  } from "../../utils/license-ui-phase";
+  import type { LicenseValidationIssue } from "../../utils/license-validation-issue";
+  import { tr } from "../../utils/i18n";
+  import { get } from "svelte/store";
   import { onMount } from "svelte";
-
-  const supportEmail = ACTIVATION_HELP_TEXT.CONTACT_INFO.email;
 
   interface Props {
     plugin: any;
@@ -31,30 +33,163 @@
 
   let stateVersion = $state(0);
   let isRemoving = $state(false);
-  let communityPromoOpen = $state(false);
-  let communityPromoPopoverEl = $state<HTMLDivElement | null>(null);
+  let isSavingCode = $state(false);
+  let isRevalidating = $state(false);
+  let runtimePremiumActive = $state(false);
+  let verificationPending = $state(false);
+  let validationIssue = $state<LicenseValidationIssue | null>(null);
+  let offlineGraceExpiresAtMs = $state<number | null>(null);
 
   function refreshSnapshot(): void {
     stateVersion += 1;
   }
 
-  let effectiveLicenseState = $derived.by(() => {
+  function syncRuntimeLicenseUi(): void {
+    const guard = PremiumFeatureGuard.getInstance();
+    runtimePremiumActive = get(guard.isPremiumActive);
+    verificationPending = get(guard.isLicenseVerificationPending);
+    validationIssue = get(guard.lastValidationIssue);
+    offlineGraceExpiresAtMs = get(guard.offlineGraceExpiresAtMs);
+    refreshSnapshot();
+  }
+
+  onMount(() => {
+    syncRuntimeLicenseUi();
+    void plugin.refreshPremiumState?.().finally(() => {
+      syncRuntimeLicenseUi();
+    });
+
+    const guard = PremiumFeatureGuard.getInstance();
+    const unsubPremium = guard.isPremiumActive.subscribe(() => syncRuntimeLicenseUi());
+    const unsubPending = guard.isLicenseVerificationPending.subscribe(() => syncRuntimeLicenseUi());
+    const unsubIssue = guard.lastValidationIssue.subscribe(() => syncRuntimeLicenseUi());
+    const unsubOfflineGrace = guard.offlineGraceExpiresAtMs.subscribe(() => syncRuntimeLicenseUi());
+    return () => {
+      unsubPremium();
+      unsubPending();
+      unsubIssue();
+      unsubOfflineGrace();
+    };
+  });
+
+  let candidateLicenseState = $derived.by(() => {
     stateVersion;
+    return PremiumFeatureGuard.getInstance().getCandidateEffectiveState();
+  });
+
+  let hasLocalPremiumCandidate = $derived(candidateLicenseState.isPremiumActive);
+
+  let hasLicenseRecord = $derived.by(() => {
+    stateVersion;
+    return hasPersistedLicenseRecord({
+      localLicenses: getPluginLocalLicenses(plugin),
+      inheritedLicenses: plugin.getInheritedLicenses?.() ?? [],
+      legacyLicense: plugin.settings?.license,
+    });
+  });
+
+  let licenseUiPhase = $derived.by(() =>
+    resolveLicenseUiPhase({
+      hasLicenseRecord,
+      runtimePremiumActive,
+      verificationPending,
+      offlineGraceExpiresAtMs,
+    })
+  );
+
+  let runtimeStatus = $derived(mapPhaseToRuntimeStatus(licenseUiPhase));
+
+  let displayLicenseState = $derived.by(() => {
+    stateVersion;
+    if (runtimePremiumActive) {
+      return PremiumFeatureGuard.getInstance().getEffectiveState();
+    }
+    if (hasLocalPremiumCandidate) {
+      return candidateLicenseState;
+    }
+    if (hasLicenseRecord) {
+      return resolveEffectiveLicenseState({
+        product: plugin.getLicensedProductId(),
+        localLicenses: getPluginLocalLicenses(plugin),
+        inheritedLicenses: plugin.getInheritedLicenses?.() ?? [],
+      });
+    }
     return getPluginEffectiveLicenseState(plugin);
   });
 
   let currentLicense = $derived.by(() => {
     stateVersion;
-    return effectiveLicenseState.primaryLicense || plugin.settings?.license || null;
+    return (
+      displayLicenseState.primaryLicense ||
+      displayLicenseState.localLicenses.find((license) => license.activationCode?.trim()) ||
+      displayLicenseState.inheritedLicenses.find((license) => license.activationCode?.trim()) ||
+      (plugin.settings?.license?.activationCode ? plugin.settings.license : null) ||
+      null
+    );
   });
 
   async function save(): Promise<void> {
     await plugin.saveSettings();
-    refreshSnapshot();
+    syncRuntimeLicenseUi();
+  }
+
+  async function saveActivationCode(): Promise<void> {
+    if (isSavingCode || isRemoving || isRevalidating) {
+      return;
+    }
+
+    const activationCode = currentLicense?.activationCode?.trim();
+    if (!activationCode) {
+      showNotification(t("about.license.notices.noSavableCode"), "info");
+      return;
+    }
+
+    isSavingCode = true;
+    try {
+      const copied = await writeSystemClipboardText(activationCode);
+      showNotification(
+        copied
+          ? t("about.license.notices.codeCopied")
+          : t("about.license.notices.codeCopyFailed"),
+        copied ? "success" : "error"
+      );
+    } finally {
+      isSavingCode = false;
+    }
+  }
+
+  async function revalidateLicense(): Promise<void> {
+    if (isRevalidating || isRemoving || isSavingCode) {
+      return;
+    }
+
+    isRevalidating = true;
+    try {
+      await plugin.refreshPremiumState?.({ forceCloudValidation: true });
+      syncRuntimeLicenseUi();
+      const guard = PremiumFeatureGuard.getInstance();
+      const premiumActive = get(guard.isPremiumActive);
+      const stillOfflineGrace =
+        premiumActive &&
+        typeof get(guard.offlineGraceExpiresAtMs) === "number" &&
+        (get(guard.offlineGraceExpiresAtMs) as number) > Date.now();
+      if (premiumActive && !stillOfflineGrace) {
+        showNotification(t("about.license.notices.verifySuccess"), "success");
+      } else if (stillOfflineGrace) {
+        showNotification(t("about.license.statusCard.offlineGraceBadge"), "info");
+      } else {
+        showNotification(t("about.license.notices.revalidateStillFailed"), "info");
+      }
+    } catch {
+      showNotification(t("about.license.notices.verifyFailed"), "error");
+    } finally {
+      isRevalidating = false;
+      syncRuntimeLicenseUi();
+    }
   }
 
   async function resetLicense(): Promise<void> {
-    if (isRemoving) {
+    if (isRemoving || isSavingCode || isRevalidating) {
       return;
     }
 
@@ -62,7 +197,7 @@
 
     if (removalKind === "none") {
       await plugin.refreshPremiumState?.();
-      refreshSnapshot();
+      syncRuntimeLicenseUi();
       showNotification(t("about.license.notices.noRecord"), "info");
       return;
     }
@@ -82,158 +217,29 @@
     try {
       const result = removePluginActivation(plugin, { disableInheritedLicenses: true });
       await plugin.saveSettings();
+      await plugin.refreshPremiumState?.();
       emitWeaveLicenseChanged(plugin.app);
 
       const nextState = result.nextState;
-      refreshSnapshot();
+      syncRuntimeLicenseUi();
 
-      if (nextState.isPremiumActive) {
-        showNotification(t("about.license.notices.verifyFailed"), "error");
+      if (nextState.isPremiumActive || get(PremiumFeatureGuard.getInstance().isPremiumActive)) {
+        showNotification(t("about.license.notices.removeAbnormal"), "error");
         return;
       }
 
       if (result.removalKind === "inherited-only") {
-        showNotification(t('about.license.notices.inheritedDisabled'), "success");
+        showNotification(t("about.license.notices.inheritedDisabled"), "success");
         return;
       }
 
       showNotification(t("about.license.notices.resetSuccess"), "success");
     } catch {
-      showNotification(t("about.license.notices.verifyFailed"), "error");
+      showNotification(t("about.license.notices.removeFailed"), "error");
     } finally {
       isRemoving = false;
+      syncRuntimeLicenseUi();
     }
-  }
-
-  function attachMenuApp(menu: Menu): void {
-    (menu as Menu & { app?: typeof plugin.app }).app = plugin.app;
-  }
-
-  function openPurchaseUrl(url: string): void {
-    const normalized = String(url || "").trim();
-    if (!normalized) {
-      return;
-    }
-    if (normalized.startsWith("mailto:")) {
-      activeWindow.open(normalized);
-      return;
-    }
-    void openObsidianWebUrl(plugin.app, normalized);
-  }
-
-  function openCommunityPromoPopover(): void {
-    communityPromoOpen = true;
-  }
-
-  function closeCommunityPromoPopover(): void {
-    communityPromoOpen = false;
-  }
-
-  function openDeveloperSupportEmail(subject: string): void {
-    openPurchaseUrl(`mailto:${supportEmail}?subject=${encodeURIComponent(subject)}`);
-  }
-
-  function handleCommunityPromoPointerDown(event: MouseEvent): void {
-    if (!communityPromoOpen || !communityPromoPopoverEl) {
-      return;
-    }
-    const target = event.target;
-    if (target instanceof Node && communityPromoPopoverEl.contains(target)) {
-      return;
-    }
-    closeCommunityPromoPopover();
-  }
-
-  function handleCommunityPromoKeydown(event: KeyboardEvent): void {
-    if (!communityPromoOpen) {
-      return;
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      closeCommunityPromoPopover();
-    }
-  }
-
-  $effect(() => {
-    if (!communityPromoOpen || !communityPromoPopoverEl) {
-      return;
-    }
-    queueMicrotask(() => {
-      try {
-        communityPromoPopoverEl?.focus({ preventScroll: true });
-      } catch {
-        communityPromoPopoverEl?.focus();
-      }
-    });
-  });
-
-  onMount(() => {
-    activeDocument.addEventListener("mousedown", handleCommunityPromoPointerDown);
-    activeDocument.addEventListener("keydown", handleCommunityPromoKeydown);
-    return () => {
-      activeDocument.removeEventListener("mousedown", handleCommunityPromoPointerDown);
-      activeDocument.removeEventListener("keydown", handleCommunityPromoKeydown);
-    };
-  });
-
-  function showPurchaseMenu(event: MouseEvent): void {
-    const menu = new Menu();
-    attachMenuApp(menu);
-
-    menu.addItem((item) => {
-      item.setTitle(t("about.license.purchaseOptionMainland"));
-      item.setIcon("store");
-      item.onClick(() => {
-        openPurchaseUrl(LIFETIME_LICENSE_PURCHASE_URL);
-      });
-    });
-
-    menu.addItem((item) => {
-      item.setTitle(t("about.license.purchaseOptionPaypal"));
-      item.setIcon("globe");
-      const subMenu = item.setSubmenu();
-      attachMenuApp(subMenu);
-
-      subMenu.addItem((subItem) => {
-        subItem.setTitle(t("about.license.purchaseOptionPaypalReader"));
-        subItem.setIcon("book-open");
-        subItem.onClick(() => {
-          openPurchaseUrl(LIFETIME_LICENSE_PAYPAL_READER_PURCHASE_URL);
-        });
-      });
-
-      subMenu.addItem((subItem) => {
-        subItem.setTitle(t("about.license.purchaseOptionPaypalSeries"));
-        subItem.setIcon("layers");
-        subItem.onClick(() => {
-          openPurchaseUrl(WEAVE_SERIES_PAYPAL_PURCHASE_URL);
-        });
-      });
-    });
-
-    menu.addItem((item) => {
-      item.setTitle(t("about.license.purchaseOptionCommunityPromo"));
-      item.setIcon("megaphone");
-      item.onClick(() => {
-        activeWindow.setTimeout(() => {
-          openCommunityPromoPopover();
-        }, 0);
-      });
-    });
-
-    menu.addSeparator();
-
-    menu.addItem((item) => {
-      item.setTitle(
-        t("about.license.purchaseOptionEmailSupport", { email: supportEmail })
-      );
-      item.setIcon("mail");
-      item.onClick(() => {
-        openDeveloperSupportEmail("Weave Incremental Reading purchase support");
-      });
-    });
-
-    menu.showAtMouseEvent(event);
   }
 </script>
 
@@ -242,93 +248,51 @@
     <div class="standalone-ir-license-settings-header">
       <div class="section-title-row">
         <h3 class="section-title with-accent-bar accent-purple">{t("about.license.title")}</h3>
-        <button
-          type="button"
-          class="clickable-icon license-purchase-link"
-          onclick={showPurchaseMenu}
-        >
-          {t("about.license.purchaseLink")}
-        </button>
+        <LicensePurchaseLink app={plugin.app} />
       </div>
       <p class="section-description">{t('about.license.notices.standaloneDescription')}</p>
     </div>
 
     <div class="standalone-ir-license-settings-content">
-    {#if effectiveLicenseState.isPremiumActive}
+    {#if runtimeStatus !== "inactive"}
       <EnhancedLicenseStatusCard
         license={currentLicense}
+        {plugin}
         app={plugin.app}
-        effectiveState={effectiveLicenseState}
+        effectiveState={displayLicenseState}
+        runtimeStatus={runtimeStatus}
+        validationIssue={validationIssue}
+        offlineGraceExpiresAtMs={offlineGraceExpiresAtMs}
         showActions={true}
+        isSavingCode={isSavingCode}
+        isResetting={isRemoving}
+        isRevalidating={isRevalidating}
+        onSaveCode={saveActivationCode}
+        onVerify={revalidateLicense}
         onReset={resetLicense}
       />
-    {/if}
-
-    {#if !effectiveLicenseState.isPremiumActive}
+    {:else}
       <EnhancedActivationForm
         {plugin}
         onSave={save}
+        onActivationSuccess={() => {
+          syncRuntimeLicenseUi();
+        }}
         showHeader={false}
-        displayState={effectiveLicenseState}
+        displayState={displayLicenseState}
         standalone={false}
       />
     {/if}
     </div>
   </div>
-
-  {#if communityPromoOpen}
-    <div class="ir-license-community-promo-overlay" role="presentation">
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div
-        class="ir-license-community-promo-popover"
-        bind:this={communityPromoPopoverEl}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ir-license-community-promo-title"
-        tabindex="-1"
-      >
-        <div class="ir-license-community-promo-header">
-          <h4 id="ir-license-community-promo-title" class="ir-license-community-promo-title">
-            {t("about.license.purchaseCommunityPromoTitle")}
-          </h4>
-          <button
-            type="button"
-            class="clickable-icon ir-license-community-promo-close"
-            aria-label={t("about.license.purchaseCommunityPromoClose")}
-            title={t("about.license.purchaseCommunityPromoClose")}
-            onclick={closeCommunityPromoPopover}
-          >
-            ×
-          </button>
-        </div>
-        <p class="ir-license-community-promo-body">
-          {t("about.license.purchaseCommunityPromoBody")}
-        </p>
-        <div class="ir-license-community-promo-actions">
-          <button
-            type="button"
-            class="clickable-icon ir-license-community-promo-email"
-            onclick={() =>
-              openDeveloperSupportEmail("Weave community promotion activation code")
-            }
-          >
-            {t("about.license.purchaseCommunityPromoEmail")}
-          </button>
-          <button
-            type="button"
-            class="clickable-icon ir-license-community-promo-dismiss"
-            onclick={closeCommunityPromoPopover}
-          >
-            {t("about.license.purchaseCommunityPromoClose")}
-          </button>
-        </div>
-      </div>
-    </div>
-  {/if}
 </section>
 
 <style>
   .standalone-ir-license-settings-panel {
+    --ir-license-settings-gap-sm: 0.35rem;
+    --ir-license-settings-gap-lg: 1rem;
+    --ir-license-settings-panel-padding: 1rem;
+    --ir-license-settings-radius-panel: 18px;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -337,17 +301,17 @@
   .standalone-ir-license-settings-card {
     display: flex;
     flex-direction: column;
-    gap: var(--size-4-4);
-    padding: var(--size-4-4);
+    gap: var(--ir-license-settings-gap-lg);
+    padding: var(--ir-license-settings-panel-padding);
     border: 1px solid var(--background-modifier-border);
-    border-radius: var(--radius-l);
+    border-radius: var(--ir-license-settings-radius-panel);
     background: color-mix(in oklab, var(--background-primary), var(--background-secondary) 26%);
   }
 
   .standalone-ir-license-settings-header {
     display: flex;
     flex-direction: column;
-    gap: var(--size-4-1);
+    gap: var(--ir-license-settings-gap-sm);
     min-width: 0;
   }
 
@@ -355,7 +319,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--size-4-3);
+    gap: var(--ir-license-settings-gap-lg);
     min-width: 0;
   }
 
@@ -364,55 +328,19 @@
     min-width: 0;
   }
 
-  .standalone-ir-license-settings-panel button.clickable-icon.license-purchase-link,
-  .standalone-ir-license-settings-panel button.clickable-icon.license-purchase-link:hover,
-  .standalone-ir-license-settings-panel button.clickable-icon.license-purchase-link:focus,
-  .standalone-ir-license-settings-panel button.clickable-icon.license-purchase-link:active {
-    appearance: none;
-    -webkit-appearance: none;
-    -moz-appearance: none;
-    border: none;
-    border-width: 0;
-    border-color: transparent;
-    box-shadow: none;
-    outline: none;
-    background: transparent;
-    background-color: transparent;
-  }
-
-  .standalone-ir-license-settings-panel button.clickable-icon.license-purchase-link {
-    flex-shrink: 0;
-    margin: 0;
-    padding: 0;
-    width: auto;
-    height: auto;
-    min-width: 0;
-    min-height: 0;
-    font: inherit;
-    font-size: var(--font-ui-smaller, 0.85rem);
-    color: var(--text-accent);
-    text-decoration: none;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-
-  .standalone-ir-license-settings-panel button.clickable-icon.license-purchase-link:hover {
-    color: var(--text-accent-hover, var(--text-accent));
-    opacity: 0.88;
-  }
-
   .standalone-ir-license-settings-content {
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--size-4-4);
+    gap: var(--ir-license-settings-gap-lg);
   }
 
   .section-title {
     margin: 0;
-    font-size: var(--font-ui-medium);
+    font-size: var(--font-ui-medium, 1rem);
     font-weight: 600;
     color: var(--text-normal);
+    line-height: 1.4;
   }
 
   .section-title.with-accent-bar {
@@ -428,11 +356,15 @@
     transform: translateY(-50%);
     width: 4px;
     height: 80%;
-    border-radius: var(--radius-s);
+    border-radius: var(--radius-s, 2px);
   }
 
   .section-title.accent-purple::before {
-    background: linear-gradient(135deg, rgba(168, 85, 247, 0.8), rgba(147, 51, 234, 0.6));
+    background: linear-gradient(
+      135deg,
+      color-mix(in oklab, var(--color-purple), transparent 20%),
+      color-mix(in oklab, var(--color-purple), transparent 40%)
+    );
   }
 
   .section-description {
@@ -446,27 +378,59 @@
     gap: 1.1rem;
   }
 
-  .standalone-ir-license-settings-content :global(.enhanced-activation-form .input-section:not(:first-child)) {
+  /* Email rows: label | control. Sponsor block stays full-width stack (Reader parity). */
+  .standalone-ir-license-settings-content
+    :global(.enhanced-activation-form .input-section:not(:first-child):not(.sponsor-profile-section)) {
     display: grid;
     grid-template-columns: minmax(7rem, 9rem) minmax(0, 1fr);
-    column-gap: 1rem;
-    row-gap: 0.35rem;
+    column-gap: var(--ir-license-settings-gap-lg);
+    row-gap: var(--ir-license-settings-gap-sm);
     align-items: start;
   }
 
-  .standalone-ir-license-settings-content :global(.enhanced-activation-form .input-section:not(:first-child) .input-label) {
+  .standalone-ir-license-settings-content
+    :global(
+      .enhanced-activation-form .input-section:not(:first-child):not(.sponsor-profile-section) .input-label
+    ) {
     display: block;
     grid-column: 1;
     padding-top: 0.4rem;
   }
 
-  .standalone-ir-license-settings-content :global(.enhanced-activation-form .input-section:not(:first-child) .input-hint) {
+  .standalone-ir-license-settings-content
+    :global(
+      .enhanced-activation-form .input-section:not(:first-child):not(.sponsor-profile-section) .input-hint
+    ) {
     display: none;
   }
 
-  .standalone-ir-license-settings-content :global(.enhanced-activation-form .input-section:not(:first-child) .email-input),
-  .standalone-ir-license-settings-content :global(.enhanced-activation-form .input-section:not(:first-child) .email-hint) {
+  .standalone-ir-license-settings-content
+    :global(
+      .enhanced-activation-form .input-section:not(:first-child):not(.sponsor-profile-section) .email-input
+    ),
+  .standalone-ir-license-settings-content
+    :global(
+      .enhanced-activation-form .input-section:not(:first-child):not(.sponsor-profile-section) .email-hint
+    ) {
     grid-column: 2;
+    width: 100%;
+  }
+
+  .standalone-ir-license-settings-content :global(.enhanced-activation-form .sponsor-profile-section) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+
+  .standalone-ir-license-settings-content :global(.enhanced-activation-form .sponsor-profile-section .input-label) {
+    display: block;
+    padding-top: 0;
+    grid-column: unset;
+  }
+
+  .standalone-ir-license-settings-content :global(.enhanced-activation-form .sponsor-profile-section .email-input),
+  .standalone-ir-license-settings-content :global(.enhanced-activation-form .sponsor-profile-section .email-hint) {
+    grid-column: unset;
     width: 100%;
   }
 
@@ -474,148 +438,35 @@
     justify-content: flex-end;
   }
 
-  .ir-license-community-promo-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: var(--layer-popover, 30);
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding: 72px 20px 20px;
-    background: color-mix(in srgb, var(--background-primary) 28%, transparent);
-    pointer-events: auto;
-  }
-
-  .ir-license-community-promo-popover {
-    width: min(28rem, calc(100vw - 40px));
-    max-height: min(70vh, 28rem);
-    overflow: auto;
-    display: flex;
-    flex-direction: column;
-    gap: var(--size-4-3, 0.75rem);
-    padding: var(--size-4-4, 1rem);
-    border-radius: var(--modal-radius, var(--radius-l, 12px));
-    border: 1px solid var(--background-modifier-border);
-    background: var(--background-primary);
-    box-shadow: var(--shadow-l);
-  }
-
-  .ir-license-community-promo-header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--size-4-2, 0.5rem);
-  }
-
-  .ir-license-community-promo-title {
-    margin: 0;
-    flex: 1 1 auto;
-    min-width: 0;
-    font-size: var(--font-ui-medium, 1rem);
-    font-weight: 600;
-    line-height: 1.4;
-    color: var(--text-normal);
-  }
-
-  .ir-license-community-promo-body {
-    margin: 0;
-    font-size: var(--font-ui-small, 0.95rem);
-    line-height: 1.65;
-    color: var(--text-muted);
-    white-space: pre-wrap;
-  }
-
-  .ir-license-community-promo-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: var(--size-4-2, 0.5rem);
-  }
-
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-close,
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-email,
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-dismiss,
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-close:hover,
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-email:hover,
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-dismiss:hover,
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-close:focus,
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-email:focus,
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-dismiss:focus,
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-close:active,
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-email:active,
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-dismiss:active {
-    appearance: none;
-    -webkit-appearance: none;
-    -moz-appearance: none;
-    border: none;
-    border-width: 0;
-    border-color: transparent;
-    box-shadow: none;
-    outline: none;
-    background: transparent;
-    background-color: transparent;
-  }
-
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-close {
-    flex-shrink: 0;
-    width: var(--icon-size, 1.25rem);
-    height: var(--icon-size, 1.25rem);
-    margin: 0;
-    padding: 0;
-    font-size: 1.1rem;
-    line-height: 1;
-    color: var(--text-muted);
-    cursor: pointer;
-  }
-
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-email,
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-dismiss {
-    width: auto;
-    height: auto;
-    min-width: 0;
-    min-height: 0;
-    margin: 0;
-    padding: 0.2rem 0.45rem;
-    font: inherit;
-    font-size: var(--font-ui-small, 0.95rem);
-    color: var(--text-accent);
-    cursor: pointer;
-  }
-
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-dismiss {
-    color: var(--text-muted);
-  }
-
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-close:hover,
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-email:hover,
-  .standalone-ir-license-settings-panel button.clickable-icon.ir-license-community-promo-dismiss:hover {
-    background-color: var(--background-modifier-hover);
-    border-radius: var(--clickable-icon-radius, var(--radius-s, 4px));
-  }
-
   @media (max-width: 720px) {
     .standalone-ir-license-settings-card {
-      padding: var(--size-4-3);
-      border-radius: var(--radius-m);
+      padding: calc(var(--ir-license-settings-panel-padding) - 0.1rem);
+      border-radius: var(--radius-l, 14px);
     }
 
     .section-title-row {
       flex-wrap: wrap;
-      row-gap: var(--size-4-1);
+      row-gap: var(--ir-license-settings-gap-sm);
     }
 
-    .standalone-ir-license-settings-panel button.clickable-icon.license-purchase-link {
-      white-space: normal;
-    }
-
-    .standalone-ir-license-settings-content :global(.enhanced-activation-form .input-section:not(:first-child)) {
+    .standalone-ir-license-settings-content
+      :global(.enhanced-activation-form .input-section:not(:first-child):not(.sponsor-profile-section)) {
       grid-template-columns: 1fr;
       row-gap: 0.25rem;
     }
 
-    .standalone-ir-license-settings-content :global(.enhanced-activation-form .input-section:not(:first-child) .input-label),
-    .standalone-ir-license-settings-content :global(.enhanced-activation-form .input-section:not(:first-child) .email-input),
-    .standalone-ir-license-settings-content :global(.enhanced-activation-form .input-section:not(:first-child) .email-hint) {
+    .standalone-ir-license-settings-content
+      :global(
+        .enhanced-activation-form .input-section:not(:first-child):not(.sponsor-profile-section) .input-label
+      ),
+    .standalone-ir-license-settings-content
+      :global(
+        .enhanced-activation-form .input-section:not(:first-child):not(.sponsor-profile-section) .email-input
+      ),
+    .standalone-ir-license-settings-content
+      :global(
+        .enhanced-activation-form .input-section:not(:first-child):not(.sponsor-profile-section) .email-hint
+      ) {
       grid-column: 1;
     }
 

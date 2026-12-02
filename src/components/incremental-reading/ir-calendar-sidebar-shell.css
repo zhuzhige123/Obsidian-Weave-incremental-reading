@@ -1,5 +1,8 @@
-/* IRCalendar sidebar shell, background wall, responsive layout */
+/* IRCalendar sidebar shell, responsive layout */
 .workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .view-content.weave-ir-calendar-view {
+  /* Sibling of portaled .nav-header — fill remaining leaf height like .nav-files-container. */
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 0;
   overflow: hidden;
   --weave-ir-calendar-host-background: var(--weave-surface-background, var(--background-primary));
@@ -31,7 +34,6 @@
     var(--weave-surface-background, var(--background-primary))
   );
   --weave-ir-sidebar-elevated-background: var(--weave-elevated-background, var(--background-primary));
-  --calendar-background-wall-fade-ratio: 0.72;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -46,63 +48,6 @@
   position: relative;
   isolation: isolate;
 }
-
-.ir-calendar-sidebar > :not(.calendar-background-wall) {
-  position: relative;
-  z-index: 1;
-}
-
-.ir-calendar-sidebar .calendar-background-wall {
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: min(58%, 420px);
-  pointer-events: none;
-  z-index: 0;
-  overflow: hidden;
-}
-
-.ir-calendar-sidebar .calendar-background-wall__image, .ir-calendar-sidebar .calendar-background-wall__veil, .ir-calendar-sidebar .calendar-background-wall__mist {
-  position: absolute;
-  inset: 0;
-}
-
-.ir-calendar-sidebar .calendar-background-wall__image {
-  background-position: center top;
-  background-repeat: no-repeat;
-  background-size: cover;
-  opacity: calc(1 - (var(--calendar-background-wall-fade-ratio) * 0.78));
-  transform: scale(calc(1 + (var(--calendar-background-wall-fade-ratio) * 0.04)));
-  filter:
-    saturate(calc(1 - (var(--calendar-background-wall-fade-ratio) * 0.1)))
-    contrast(calc(1 - (var(--calendar-background-wall-fade-ratio) * 0.04)));
-  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.96) 0%, rgba(0, 0, 0, 0.78) 54%, transparent 100%);
-  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.96) 0%, rgba(0, 0, 0, 0.78) 54%, transparent 100%);
-}
-
-.ir-calendar-sidebar .calendar-background-wall__veil {
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weave-ir-sidebar-surface-background) calc(var(--calendar-background-wall-fade-ratio) * 18%), transparent) 0%,
-      color-mix(in srgb, var(--weave-ir-sidebar-surface-background) calc(var(--calendar-background-wall-fade-ratio) * 34%), transparent) 22%,
-      color-mix(in srgb, var(--weave-ir-sidebar-surface-background) calc(var(--calendar-background-wall-fade-ratio) * 62%), transparent) 58%,
-      var(--weave-ir-sidebar-surface-background) 100%
-    );
-}
-
-.ir-calendar-sidebar .calendar-background-wall__mist {
-  background:
-    radial-gradient(circle at 14% 14%, color-mix(in srgb, white calc(var(--calendar-background-wall-fade-ratio) * 12%), transparent) 0%, transparent 48%),
-    radial-gradient(circle at 86% 22%, color-mix(in srgb, white calc(var(--calendar-background-wall-fade-ratio) * 10%), transparent) 0%, transparent 42%),
-    linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--weave-ir-sidebar-surface-background) calc(var(--calendar-background-wall-fade-ratio) * 12%), transparent) 72%, transparent 100%);
-  opacity: calc(var(--calendar-background-wall-fade-ratio) * 0.78);
-}
-
-.ir-calendar-sidebar.has-background-wall .calendar-grid-container {
-  position: relative;
-}
-
-
 
 .workspace-leaf-content[data-type^="weave-ir-calendar-view"]
     .view-content.weave-ir-calendar-view
@@ -207,13 +152,16 @@
   color: var(--text-normal);
 }
 
+/*
+ * Phone toolbar placement: owned by Obsidian once `.nav-header` is a direct child
+ * of `.workspace-leaf-content` (portaled from IRCalendarTopToolbar). Do not set
+ * position/order/inset on `.nav-buttons-container` here — themes override the
+ * platform with `position: static` and must keep working.
+ */
+
 @container (max-width: 340px) {
   .ir-calendar-sidebar {
     padding: 0 8px 8px;
-  }
-
-  .ir-calendar-sidebar .calendar-top-tools {
-    padding-inline: 8px;
   }
 
   .ir-calendar-sidebar .calendar-header {
@@ -288,23 +236,9 @@
   }
 
   .ir-calendar-sidebar .day-number {
-    font-size: 11px;
-  }
-
-  .ir-calendar-sidebar .day-complete-icon {
-    width: 11px;
-    height: 11px;
-  }
-
-  .ir-calendar-sidebar .day-complete-icon :global(svg) {
-    width: 11px;
-    height: 11px;
-  }
-
-  .ir-calendar-sidebar .day-surface, .ir-calendar-sidebar .day-cell.has-tasks.today .day-surface, .ir-calendar-sidebar .day-cell.has-tasks.selected .day-surface {
     width: 24px;
     height: 24px;
-    top: 50%;
+    font-size: 11px;
   }
 
   .ir-calendar-sidebar .heat-dot {
@@ -316,10 +250,6 @@
 @container (max-width: 280px) {
   .ir-calendar-sidebar {
     padding: 0 6px 6px;
-  }
-
-  .ir-calendar-sidebar .calendar-top-tools {
-    padding-inline: 6px;
   }
 
   .ir-calendar-sidebar .calendar-header {
@@ -358,22 +288,8 @@
   }
 
   .ir-calendar-sidebar .day-number {
-    font-size: 10px;
-  }
-
-  .ir-calendar-sidebar .day-complete-icon {
-    width: 10px;
-    height: 10px;
-  }
-
-  .ir-calendar-sidebar .day-complete-icon :global(svg) {
-    width: 10px;
-    height: 10px;
-  }
-
-  .ir-calendar-sidebar .day-surface, .ir-calendar-sidebar .day-cell.has-tasks.today .day-surface, .ir-calendar-sidebar .day-cell.has-tasks.selected .day-surface {
     width: 22px;
     height: 22px;
-    top: 50%;
+    font-size: 10px;
   }
 }

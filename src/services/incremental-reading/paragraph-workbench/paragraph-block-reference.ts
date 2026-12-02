@@ -117,6 +117,19 @@ export function extractObsidianBlockIdFromSegment(
 /** IR 段落锚点默认前缀（Obsidian 块 ID：^IR-xxxxxxxx） */
 export const IR_OBSIDIAN_BLOCK_ID_PREFIX = "IR-";
 
+/** 仅插件写入的 `IR-…` 锚点可在移除阅读点时自动清理，避免误删用户自建块 ID。 */
+export function isManagedIrObsidianBlockId(
+	blockId: string | null | undefined,
+): boolean {
+	const normalized = normalizeObsidianBlockId(blockId);
+	if (!normalized) {
+		return false;
+	}
+	return normalized
+		.toUpperCase()
+		.startsWith(IR_OBSIDIAN_BLOCK_ID_PREFIX.toUpperCase());
+}
+
 export function generateObsidianBlockId(
 	prefix = IR_OBSIDIAN_BLOCK_ID_PREFIX,
 ): string {
@@ -446,6 +459,134 @@ function ensureBlankLineAfterBlock(
 		return false;
 	}
 	lines.splice(nextIndex, 0, "");
+	return true;
+}
+
+function escapeRegExp(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * 从行末剥离 Obsidian 块锚点（`text ^id` / `^id`），保留正文。
+ */
+export function stripObsidianBlockIdFromLine(
+	line: string,
+	blockId: string,
+): string {
+	const normalized = normalizeObsidianBlockId(blockId);
+	if (!normalized) {
+		return line;
+	}
+	const escaped = escapeRegExp(normalized);
+	return String(line || "").replace(
+		new RegExp(`(?:\\s+\\^${escaped}|\\^${escaped})\\s*$`),
+		"",
+	);
+}
+
+export function stripObsidianBlockIdFromContent(
+	content: string,
+	blockId: string,
+): { nextContent: string; changed: boolean } {
+	const normalized = normalizeObsidianBlockId(blockId);
+	if (!normalized) {
+		return { nextContent: content, changed: false };
+	}
+	const newline = content.includes("\r\n") ? "\r\n" : "\n";
+	const lines = content.split(/\r\n|\n|\r/);
+	let changed = false;
+	const nextLines = lines.map((line) => {
+		const next = stripObsidianBlockIdFromLine(line, normalized);
+		if (next !== line) {
+			changed = true;
+		}
+		return next;
+	});
+	return {
+		nextContent: changed ? nextLines.join(newline) : content,
+		changed,
+	};
+}
+
+/**
+ * 从 resumeLink / notes（`[[path#^IR-…]]` 或正文残留）解析插件托管块 ID。
+ */
+export function resolveManagedIrBlockIdFromReadingPointMeta(meta: {
+	resumeLink?: string | null;
+	notes?: string | null;
+} | null | undefined): string | null {
+	const candidates = [
+		String(meta?.resumeLink || "").trim(),
+		String(meta?.notes || "").trim(),
+	].filter(Boolean);
+	for (const candidate of candidates) {
+		const extracted = normalizeObsidianBlockId(
+			extractObsidianBlockIdFromText(candidate),
+		);
+		if (isManagedIrObsidianBlockId(extracted)) {
+			return extracted;
+		}
+	}
+	return null;
+}
+
+function isMarkdownSourcePath(sourcePath: string): boolean {
+	const path = String(sourcePath || "")
+		.trim()
+		.toLowerCase();
+	return path.endsWith(".md") || path.endsWith(".markdown");
+}
+
+/**
+ * 从源 Markdown 移除一个或多个插件托管的 `^IR-…` 锚点。
+ * 非 IR- 前缀块 ID 不会改动。
+ */
+export async function removeManagedIrBlockIdsFromSourceFile(
+	app: App,
+	sourcePath: string,
+	blockIds: readonly string[],
+): Promise<boolean> {
+	const normalizedPath = normalizePath(String(sourcePath || "").trim());
+	if (!normalizedPath || !isMarkdownSourcePath(normalizedPath)) {
+		return false;
+	}
+
+	const managedIds = Array.from(
+		new Set(
+			blockIds
+				.map((id) => normalizeObsidianBlockId(id))
+				.filter((id): id is string => isManagedIrObsidianBlockId(id)),
+		),
+	);
+	if (managedIds.length === 0) {
+		return false;
+	}
+
+	const file = app.vault.getAbstractFileByPath(normalizedPath);
+	if (!(file instanceof TFile)) {
+		return false;
+	}
+
+	const content = await app.vault.read(file);
+	let nextContent = content;
+	let changed = false;
+	for (const blockId of managedIds) {
+		const stripped = stripObsidianBlockIdFromContent(nextContent, blockId);
+		if (stripped.changed) {
+			nextContent = stripped.nextContent;
+			changed = true;
+		}
+	}
+	if (!changed) {
+		return false;
+	}
+
+	await app.vault.modify(file, nextContent);
+	logger.debug(
+		`[paragraph-block-reference] removed managed block id(s) ${managedIds
+			.map((id) => `^${id}`)
+			.join(", ")} from ${normalizedPath}`,
+	);
 	return true;
 }
 

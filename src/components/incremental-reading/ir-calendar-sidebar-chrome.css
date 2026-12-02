@@ -1,56 +1,39 @@
-/* IRCalendar sidebar chrome: top toolbar, month header, month grid */
-.ir-calendar-sidebar .calendar-top-tools {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0;
-  /* Official sidebar toolbars are shorter than view-header; avoid --header-height. */
-  min-height: 0;
-  margin-bottom: 0;
-  padding: var(--size-4-1) var(--size-4-2) var(--size-4-2);
+/* IRCalendar sidebar chrome: leaf nav-header (file-explorer sibling), month header, month grid */
+/* Layout/placement of .nav-header / .nav-buttons-container is owned by Obsidian. */
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools {
+  /* Domain marker only — no position/order/inset. */
   border-bottom: none;
   background-color: transparent;
   box-sizing: border-box;
-  overflow: visible;
-  z-index: 2;
 }
 
-.ir-calendar-sidebar .calendar-top-tools .calendar-day-complete-chip {
-  position: absolute;
-  right: var(--size-4-2);
-  top: 50%;
-  transform: translateY(-50%);
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools .calendar-day-complete-chip {
+  position: relative;
   z-index: 3;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(var(--icon-size) + var(--size-2-3));
-  height: calc(var(--icon-size) + var(--size-2-3));
-  padding: 0;
-  appearance: none;
-  border: none;
-  border-radius: var(--clickable-icon-radius, 999px);
-  box-shadow: none;
-  background: color-mix(in srgb, var(--color-green) 12%, transparent);
+  flex: 0 0 auto;
   color: var(--color-green);
+  background: color-mix(in srgb, var(--color-green) 12%, transparent);
   opacity: var(--icon-opacity, 1);
-  cursor: pointer;
   transition: background-color var(--anim-duration-fast) ease-in-out;
 }
 
-.ir-calendar-sidebar .calendar-top-tools .calendar-day-complete-chip:hover, .ir-calendar-sidebar .calendar-top-tools .calendar-day-complete-chip.is-hint-visible {
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools .calendar-day-complete-chip:hover,
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools .calendar-day-complete-chip.is-hint-visible {
   background: color-mix(in srgb, var(--color-green) 18%, var(--background-modifier-hover));
+  color: var(--color-green);
 }
 
-.ir-calendar-sidebar .calendar-top-tools .calendar-day-complete-chip svg {
-  width: 14px;
-  height: 14px;
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools .calendar-day-complete-chip svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
   color: var(--color-green);
   flex: 0 0 auto;
 }
 
-.ir-calendar-sidebar .calendar-day-complete-chip__hint {
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools .calendar-day-complete-chip__hint {
   position: absolute;
   right: calc(100% + var(--size-4-1));
   top: 50%;
@@ -74,7 +57,7 @@
     visibility var(--anim-duration-fast) ease-in-out;
 }
 
-.ir-calendar-sidebar .calendar-day-complete-chip__hint-title {
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools .calendar-day-complete-chip__hint-title {
   font-size: 12px;
   line-height: 1.5;
   font-weight: 600;
@@ -82,7 +65,7 @@
   white-space: nowrap;
 }
 
-.ir-calendar-sidebar .calendar-day-complete-chip__hint-detail {
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools .calendar-day-complete-chip__hint-detail {
   font-size: 11px;
   line-height: 1.55;
   color: var(--text-muted);
@@ -90,30 +73,27 @@
   white-space: normal;
 }
 
-.ir-calendar-sidebar .calendar-top-tools .calendar-day-complete-chip:hover .calendar-day-complete-chip__hint, .ir-calendar-sidebar .calendar-top-tools .calendar-day-complete-chip.is-hint-visible .calendar-day-complete-chip__hint, .ir-calendar-sidebar .calendar-top-tools .calendar-day-complete-chip:focus-visible .calendar-day-complete-chip__hint {
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools .calendar-day-complete-chip:hover .calendar-day-complete-chip__hint,
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools .calendar-day-complete-chip.is-hint-visible .calendar-day-complete-chip__hint,
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools .calendar-day-complete-chip:focus-visible .calendar-day-complete-chip__hint {
   opacity: 1;
   visibility: visible;
   z-index: calc(var(--layer-popover, 30) + 1);
 }
 
-/* Match Obsidian file-explorer: centered icon cluster, no capsule island. */
-.ir-calendar-sidebar .calendar-top-tools .nav-buttons-container {
+/* Visual-only tweaks. Do not set position/inset — Obsidian + themes own phone placement. */
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools .nav-buttons-container {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: var(--size-2-1);
-  width: auto;
-  max-width: 100%;
-  flex-wrap: nowrap;
-  margin: 0;
-  padding: 0;
   border-radius: 0;
   background: transparent;
   background-color: transparent;
   box-sizing: border-box;
 }
 
-.ir-calendar-sidebar .calendar-top-tools button.clickable-icon.nav-action-button {
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools button.clickable-icon.nav-action-button {
   appearance: none;
   -webkit-appearance: none;
   -moz-appearance: none;
@@ -139,10 +119,10 @@
     background-color var(--anim-duration-fast) ease-in-out;
 }
 
-.ir-calendar-sidebar .calendar-top-tools button.clickable-icon.nav-action-button:hover,
-.ir-calendar-sidebar .calendar-top-tools button.clickable-icon.nav-action-button:focus,
-.ir-calendar-sidebar .calendar-top-tools button.clickable-icon.nav-action-button:active,
-.ir-calendar-sidebar .calendar-top-tools button.clickable-icon.nav-action-button.is-active {
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools button.clickable-icon.nav-action-button:hover,
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools button.clickable-icon.nav-action-button:focus,
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools button.clickable-icon.nav-action-button:active,
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools button.clickable-icon.nav-action-button.is-active {
   appearance: none;
   -webkit-appearance: none;
   -moz-appearance: none;
@@ -156,12 +136,12 @@
   opacity: var(--icon-opacity-hover, 1);
 }
 
-.ir-calendar-sidebar .calendar-top-tools button.clickable-icon.nav-action-button:focus-visible {
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools button.clickable-icon.nav-action-button:focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: 2px;
 }
 
-.ir-calendar-sidebar .calendar-top-tools button.clickable-icon.nav-action-button .svg-icon {
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools button.clickable-icon.nav-action-button .svg-icon {
   width: var(--icon-size);
   height: var(--icon-size);
   stroke-width: var(--icon-stroke);
@@ -186,19 +166,49 @@
   margin-left: auto;
 }
 
+/* Restore pre-toolbar-fix topic chip look (pill + ellipsis), keep button interactivity. */
 .ir-calendar-sidebar .month-focus-topic {
   display: inline-flex;
   align-items: center;
+  gap: 2px;
+  width: auto;
   max-width: 100%;
+  height: auto;
+  min-height: 0;
+  margin: 0;
   padding: 2px 8px;
+  border: none;
   border-radius: 999px;
+  box-shadow: none;
+  appearance: none;
+  -webkit-appearance: none;
   font-size: 11px;
   line-height: 1.4;
+  font-weight: inherit;
   color: var(--text-muted);
   background: color-mix(in srgb, var(--background-modifier-border) 30%, transparent);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.ir-calendar-sidebar button.month-focus-topic:hover,
+.ir-calendar-sidebar button.month-focus-topic:focus-visible {
+  color: var(--text-normal);
+  background-color: var(--background-modifier-hover);
+  box-shadow: none;
+}
+
+.ir-calendar-sidebar button.month-focus-topic:active {
+  background-color: var(--background-modifier-hover);
+  box-shadow: none;
+}
+
+.ir-calendar-sidebar .month-focus-topic__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ir-calendar-sidebar .calendar-title-group {
@@ -387,11 +397,13 @@
   padding: 0;
 }
 
-.ir-calendar-sidebar .calendar-top-tools .day-load-trigger-btn--warning, .ir-calendar-sidebar .calendar-top-tools .day-load-trigger-btn--overloaded {
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools .day-load-trigger-btn--warning,
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools .day-load-trigger-btn--overloaded {
   opacity: 1;
 }
 
-.ir-calendar-sidebar .calendar-top-tools .day-load-trigger-btn--warning:hover, .ir-calendar-sidebar .calendar-top-tools .day-load-trigger-btn--overloaded:hover {
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools .day-load-trigger-btn--warning:hover,
+.workspace-leaf-content[data-type^="weave-ir-calendar-view"] > .nav-header.calendar-top-tools .day-load-trigger-btn--overloaded:hover {
   color: var(--icon-color-hover);
 }
 
@@ -433,12 +445,6 @@
   outline-offset: 1px;
 }
 
-.ir-calendar-sidebar .calendar-day-complete-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .ir-calendar-sidebar .continue-reading-trigger-btn {
   color: var(--text-normal);
   border: none;
@@ -465,42 +471,30 @@
 .ir-calendar-sidebar .weekdays {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  column-gap: 10px;
-  margin-bottom: 8px;
+  column-gap: 2px;
+  margin-bottom: 2px;
   min-width: 0;
 }
 
 .ir-calendar-sidebar .weekday {
   min-width: 0;
   text-align: center;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 560;
   letter-spacing: 0.01em;
   line-height: 1;
-  color: color-mix(in srgb, var(--text-muted) 72%, var(--text-normal));
-  padding: 0;
+  color: var(--text-faint);
+  padding: 4px 0 6px;
 }
 
 .ir-calendar-sidebar .weekday.weekend {
   color: color-mix(in srgb, var(--color-orange) 26%, var(--text-muted));
 }
 
-.ir-calendar-sidebar.has-background-wall .weekday {
-  color: color-mix(in srgb, var(--text-normal) 84%, var(--weave-ir-sidebar-surface-background));
-  text-shadow:
-    0 1px 2px color-mix(in srgb, var(--weave-ir-sidebar-surface-background) 74%, transparent),
-    0 0 1px color-mix(in srgb, var(--weave-ir-sidebar-surface-background) 68%, transparent);
-}
-
-.ir-calendar-sidebar.has-background-wall .weekday.weekend {
-  color: color-mix(in srgb, var(--color-orange) 42%, var(--text-normal));
-}
-
 .ir-calendar-sidebar .calendar-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  row-gap: 8px;
-  column-gap: 10px;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -532,7 +526,7 @@
   min-width: 34px;
   max-width: 52px;
   aspect-ratio: auto;
-  min-height: 44px;
+  min-height: 56px;
   scroll-snap-align: center;
   gap: 2px;
 }
@@ -549,22 +543,11 @@
   color: color-mix(in srgb, var(--color-orange) 26%, var(--text-muted));
 }
 
-.ir-calendar-sidebar.has-background-wall .calendar-grid.is-one-row .day-weekday {
-  color: color-mix(in srgb, var(--text-normal) 84%, var(--weave-ir-sidebar-surface-background));
-  text-shadow:
-    0 1px 2px color-mix(in srgb, var(--weave-ir-sidebar-surface-background) 74%, transparent),
-    0 0 1px color-mix(in srgb, var(--weave-ir-sidebar-surface-background) 68%, transparent);
-}
-
-.ir-calendar-sidebar.has-background-wall .calendar-grid.is-one-row .day-weekday.weekend {
-  color: color-mix(in srgb, var(--color-orange) 42%, var(--text-normal));
-}
-
 .ir-calendar-sidebar .day-cell.clickable-icon {
   width: 100%;
   aspect-ratio: auto;
   min-width: 0;
-  padding: 2px 0;
+  padding: 4px 2px 6px;
   border: none;
   border-width: 0;
   border-color: transparent;
@@ -572,217 +555,132 @@
   border-image: none;
   background: transparent;
   background-color: transparent;
-  border-radius: 0;
+  border-radius: var(--clickable-icon-radius, 6px);
   box-shadow: none;
   filter: none;
   outline: none;
   appearance: none;
   -webkit-appearance: none;
   -moz-appearance: none;
-  min-height: 36px;
+  min-height: 42px;
   height: auto;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 2px;
   position: relative;
+  color: var(--text-normal);
   transition:
-    transform 0.18s ease,
-    color 0.18s ease,
-    opacity 0.18s ease;
+    background-color 0.14s ease,
+    color 0.14s ease,
+    opacity 0.14s ease;
 }
 
-.ir-calendar-sidebar .day-surface {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 28px;
-  height: 28px;
-  transform: translate(-50%, -50%);
-  border-radius: 999px;
-  background: transparent;
-  border: 1px solid transparent;
-  pointer-events: none;
-  transition:
-    background-color 0.18s ease,
-    border-color 0.18s ease,
-    box-shadow 0.18s ease;
-}
-
-.ir-calendar-sidebar .day-cell.clickable-icon:hover {
-  background: transparent;
-  background-color: transparent;
+.ir-calendar-sidebar .day-cell.clickable-icon:hover,
+.ir-calendar-sidebar .day-cell.clickable-icon:focus,
+.ir-calendar-sidebar .day-cell.clickable-icon:active {
+  background: var(--background-modifier-hover);
+  background-color: var(--background-modifier-hover);
   border: none;
   box-shadow: none;
-  transform: translateY(-1px);
+  transform: none;
 }
 
 .ir-calendar-sidebar .day-cell.other-month {
   opacity: 1;
+  color: var(--text-faint);
 }
 
 .ir-calendar-sidebar .day-cell.other-month .day-number {
-  color: color-mix(in srgb, var(--text-muted) 86%, var(--weave-ir-sidebar-surface-background));
-  opacity: 0.72;
-}
-
-.ir-calendar-sidebar .day-cell.other-month .day-status-chip, .ir-calendar-sidebar .day-cell.other-month .heat-dot-row {
-  opacity: 0.52;
-}
-
-.ir-calendar-sidebar .day-cell.clickable-icon.selected {
-  background: transparent;
-  background-color: transparent;
-  border: none;
-  box-shadow: none;
-}
-
-.ir-calendar-sidebar .day-cell.has-tasks.selected .day-surface {
-  background: color-mix(in srgb, var(--interactive-accent) 5%, transparent);
-  border-color: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
-}
-
-.ir-calendar-sidebar .day-cell.today-pending .day-surface {
-  background: transparent;
-  border-color: color-mix(in srgb, var(--color-orange) 22%, transparent);
-}
-
-.ir-calendar-sidebar .day-cell.has-tasks.today .day-surface, .ir-calendar-sidebar .day-cell.has-tasks.selected .day-surface {
-  width: 28px;
-  height: 28px;
-}
-
-.ir-calendar-sidebar .day-cell.overdue-pending .day-surface {
-  background: transparent;
-  border-color: transparent;
-}
-
-.ir-calendar-sidebar .day-cell.has-tasks.selected .day-number {
-  color: color-mix(in srgb, var(--text-normal) 96%, white);
-  font-weight: 620;
-}
-
-.ir-calendar-sidebar .day-cell.has-tasks.selected .heat-dot {
-  transform: scale(1.05);
+  color: var(--text-faint);
   opacity: 1;
 }
 
-.ir-calendar-sidebar .day-cell.has-tasks.today .day-number {
-  font-weight: 580;
-  color: color-mix(in srgb, var(--text-normal) 92%, white);
+.ir-calendar-sidebar .day-cell.other-month .heat-dot-row {
+  opacity: 0.72;
 }
 
-.ir-calendar-sidebar .day-cell.has-tasks.selected.today .day-number {
-  color: color-mix(in srgb, var(--text-normal) 96%, white);
+.ir-calendar-sidebar .day-cell.clickable-icon.selected {
+  background: var(--background-modifier-hover);
+  background-color: var(--background-modifier-hover);
+  border: none;
+  box-shadow: none;
 }
 
 .ir-calendar-sidebar .day-cell:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--interactive-accent) 38%, transparent);
   outline-offset: 2px;
-  border-radius: 6px;
 }
 
 .ir-calendar-sidebar .day-number {
   position: relative;
   z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
   font-size: 13px;
   font-weight: 560;
   line-height: 1;
   letter-spacing: -0.01em;
-  color: color-mix(in srgb, var(--text-normal) 86%, transparent);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-normal);
   font-variation-settings: "wght" 500;
   text-shadow: none;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.14s ease;
 }
 
-.ir-calendar-sidebar.has-background-wall .day-number {
-  color: color-mix(in srgb, var(--text-normal) 94%, var(--weave-ir-sidebar-surface-background));
-  text-shadow:
-    0 1px 2px color-mix(in srgb, var(--weave-ir-sidebar-surface-background) 76%, transparent),
-    0 0 1px color-mix(in srgb, var(--weave-ir-sidebar-surface-background) 62%, transparent);
+.ir-calendar-sidebar .day-cell.selected .day-number {
+  transform: scale(1.06);
 }
 
-.ir-calendar-sidebar.has-background-wall .day-cell.other-month .day-number {
-  color: color-mix(in srgb, var(--text-muted) 92%, var(--weave-ir-sidebar-surface-background));
-  opacity: 0.78;
-}
-
-.ir-calendar-sidebar .day-complete-icon {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 12px;
-  height: 12px;
-  color: color-mix(in srgb, var(--color-green) 88%, black);
-}
-
-.ir-calendar-sidebar .day-complete-icon :global(svg) {
-  width: 12px;
-  height: 12px;
-}
-
-.ir-calendar-sidebar .day-status-chip {
-  position: relative;
-  z-index: 1;
-  min-width: auto;
-  height: auto;
-  padding: 0;
-  border-radius: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 8px;
-  font-weight: 600;
-  line-height: 1;
-  color: var(--text-faint);
-  background: transparent;
-}
-
-.ir-calendar-sidebar .day-status-chip.warn {
-  color: color-mix(in srgb, var(--color-orange) 88%, black);
-}
-
-.ir-calendar-sidebar .day-status-chip.danger {
-  color: color-mix(in srgb, var(--color-red) 88%, white);
-}
-
-.ir-calendar-sidebar .day-status-chip.neutral {
-  color: var(--text-faint);
-}
-
-.ir-calendar-sidebar .day-status-dot {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--text-muted) 62%, var(--background-modifier-border));
+.ir-calendar-sidebar .day-cell.today .day-number,
+.ir-calendar-sidebar .day-cell.selected .day-number {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  text-shadow: none;
 }
 
 .ir-calendar-sidebar .heat-dot-row {
   position: relative;
   z-index: 1;
-  min-height: 4px;
+  min-height: 5px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
 }
-
 
 .ir-calendar-sidebar .heat-dot {
-  width: 4px;
-  height: 4px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  transition:
-    opacity 0.18s ease,
-    transform 0.18s ease;
+  background: #3b82f6;
 }
 
-.ir-calendar-sidebar .heat-dot.level-0 { background: color-mix(in srgb, var(--background-modifier-border) 72%, transparent); opacity: 0.35; }
-.ir-calendar-sidebar .heat-dot.level-1 { background: color-mix(in srgb, var(--color-green) 68%, white); opacity: 0.28; }
-.ir-calendar-sidebar .heat-dot.level-2 { background: color-mix(in srgb, var(--color-green) 80%, white); opacity: 0.42; }
-.ir-calendar-sidebar .heat-dot.level-3 { background: color-mix(in srgb, var(--color-yellow) 78%, white); opacity: 0.5; }
-.ir-calendar-sidebar .heat-dot.level-4 { background: color-mix(in srgb, var(--color-orange) 80%, white); opacity: 0.58; }
-.ir-calendar-sidebar .heat-dot.level-5 { background: color-mix(in srgb, var(--color-red) 80%, white); opacity: 0.64; }
+.ir-calendar-sidebar .heat-dot[data-type="md"] {
+  background: #3b82f6;
+}
+
+.ir-calendar-sidebar .heat-dot[data-type="pdf"] {
+  background: #ea580c;
+}
+
+.ir-calendar-sidebar .heat-dot[data-type="epub"] {
+  background: #06b6d4;
+}
+
+.ir-calendar-sidebar .heat-dot[data-type="canvas"] {
+  background: #16a34a;
+}
+
+.ir-calendar-sidebar .heat-dot[data-type="link"] {
+  background: #ca8a04;
+}

@@ -1,11 +1,17 @@
 import { type App, normalizePath } from "obsidian";
 import type { Card } from "../../data/types";
-import type { IRBlock, IRBlockMeta, IRPriority } from "../../types/ir-types";
+import type {
+	IRBlock,
+	IRBlockMeta,
+	IRChunkFileData,
+	IRPriority,
+} from "../../types/ir-types";
 import {
 	buildPointWriteCardStub,
 	readCardPointKind,
 	resolveCardSourceDocumentPath,
 } from "../../utils/ir-card-point-access";
+import { logger } from "../../utils/logger";
 import { resolveAssociatedNotePaths } from "./IRAssociatedNoteSignals";
 import {
 	type IREpubBookmarkTask,
@@ -26,6 +32,17 @@ import {
 	normalizeReadingPointTags,
 } from "./IRPointTagService";
 import { IRStorageService } from "./IRStorageService";
+import {
+	isManagedIrObsidianBlockId,
+	normalizeObsidianBlockId,
+	removeManagedIrBlockIdsFromSourceFile,
+	resolveManagedIrBlockIdFromReadingPointMeta,
+} from "./paragraph-workbench/paragraph-block-reference";
+
+interface ManagedIrSourceBlockCleanup {
+	sourcePath: string;
+	blockId: string;
+}
 
 export type IRPointWriteKind = "block" | "chunk" | "pdf" | "epub";
 
@@ -265,7 +282,11 @@ export class IRPointWriteService {
 		if (input.kind !== "block") {
 			const chunk = await this.storage.getChunkData(pointId);
 			if (chunk) {
+				const cleanup = this.resolveManagedIrCleanupFromChunk(chunk);
 				await this.storage.deleteChunkData(pointId);
+				await this.tryCleanupManagedIrSourceBlockIds(
+					cleanup ? [cleanup] : [],
+				);
 				return true;
 			}
 		}
@@ -273,7 +294,13 @@ export class IRPointWriteService {
 		if (input.kind !== "chunk") {
 			const allBlocks = await this.storage.getAllBlocks();
 			if (allBlocks[pointId]) {
+				const cleanup = this.resolveManagedIrCleanupFromBlock(
+					allBlocks[pointId],
+				);
 				await this.storage.deleteBlock(pointId);
+				await this.tryCleanupManagedIrSourceBlockIds(
+					cleanup ? [cleanup] : [],
+				);
 				return true;
 			}
 		}
@@ -309,6 +336,46 @@ export class IRPointWriteService {
 			return [];
 		}
 
+		await this.storage.initialize();
+		const pendingCleanups = new Map<string, ManagedIrSourceBlockCleanup>();
+		const needsLegacyBlockLookup = uniqueInputs.some(
+			(input) =>
+				!isPdfBookmarkTaskId(input.id) &&
+				!isEpubBookmarkTaskId(input.id) &&
+				input.kind !== "pdf" &&
+				input.kind !== "epub" &&
+				input.kind !== "chunk",
+		);
+		const allBlocks = needsLegacyBlockLookup
+			? await this.storage.getAllBlocks()
+			: null;
+		for (const input of uniqueInputs) {
+			if (
+				isPdfBookmarkTaskId(input.id) ||
+				isEpubBookmarkTaskId(input.id) ||
+				input.kind === "pdf" ||
+				input.kind === "epub"
+			) {
+				continue;
+			}
+			if (input.kind !== "block") {
+				const chunk = await this.storage.getChunkData(input.id);
+				const cleanup = this.resolveManagedIrCleanupFromChunk(chunk);
+				if (cleanup) {
+					pendingCleanups.set(input.id, cleanup);
+					continue;
+				}
+			}
+			if (allBlocks) {
+				const cleanup = this.resolveManagedIrCleanupFromBlock(
+					allBlocks[input.id],
+				);
+				if (cleanup) {
+					pendingCleanups.set(input.id, cleanup);
+				}
+			}
+		}
+
 		const deleted = await this.storage.deleteLegacyPointsByIds(
 			uniqueInputs.map((input) => input.id),
 		);
@@ -327,7 +394,81 @@ export class IRPointWriteService {
 		if (softSuccess) {
 			this.storage.invalidateScheduleRuntimeCaches();
 		}
+
+		const cleanups = removedIds
+			.map((id) => pendingCleanups.get(id))
+			.filter((entry): entry is ManagedIrSourceBlockCleanup => Boolean(entry));
+		await this.tryCleanupManagedIrSourceBlockIds(cleanups);
+
 		return removedIds;
+	}
+
+	private resolveManagedIrCleanupFromChunk(
+		chunk: IRChunkFileData | null | undefined,
+	): ManagedIrSourceBlockCleanup | null {
+		if (!chunk) {
+			return null;
+		}
+		const sourcePath = normalizePath(String(chunk.filePath || "").trim());
+		const blockId = resolveManagedIrBlockIdFromReadingPointMeta(chunk.meta);
+		if (!sourcePath || !blockId) {
+			return null;
+		}
+		return { sourcePath, blockId };
+	}
+
+	private resolveManagedIrCleanupFromBlock(
+		block: IRBlock | null | undefined,
+	): ManagedIrSourceBlockCleanup | null {
+		if (!block) {
+			return null;
+		}
+		const sourcePath = normalizePath(String(block.filePath || "").trim());
+		const fromMeta = resolveManagedIrBlockIdFromReadingPointMeta({
+			resumeLink: (block as IRBlockWithMeta).meta?.resumeLink,
+			notes: block.notes,
+		});
+		const fromId = isManagedIrObsidianBlockId(block.id)
+			? normalizeObsidianBlockId(block.id)
+			: null;
+		const blockId = fromMeta || fromId;
+		if (!sourcePath || !blockId) {
+			return null;
+		}
+		return { sourcePath, blockId };
+	}
+
+	private async tryCleanupManagedIrSourceBlockIds(
+		targets: ManagedIrSourceBlockCleanup[],
+	): Promise<void> {
+		if (targets.length === 0) {
+			return;
+		}
+		const byPath = new Map<string, Set<string>>();
+		for (const target of targets) {
+			const sourcePath = normalizePath(String(target.sourcePath || "").trim());
+			const blockId = normalizeObsidianBlockId(target.blockId);
+			if (!sourcePath || !blockId || !isManagedIrObsidianBlockId(blockId)) {
+				continue;
+			}
+			const bucket = byPath.get(sourcePath) ?? new Set<string>();
+			bucket.add(blockId);
+			byPath.set(sourcePath, bucket);
+		}
+		for (const [sourcePath, blockIds] of byPath.entries()) {
+			try {
+				await removeManagedIrBlockIdsFromSourceFile(
+					this.app,
+					sourcePath,
+					Array.from(blockIds),
+				);
+			} catch (error) {
+				logger.warn(
+					`[IRPointWriteService] Failed to clean managed IR block id(s) from ${sourcePath}`,
+					error,
+				);
+			}
+		}
 	}
 
 	async updatePointTags(

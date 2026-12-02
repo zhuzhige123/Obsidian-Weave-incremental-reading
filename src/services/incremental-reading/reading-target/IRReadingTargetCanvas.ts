@@ -113,6 +113,7 @@ export async function ensureCanvasReadingTargetScheduled(options: {
 	deckName: string;
 	schedulePin: IRReadingTargetSchedulePin;
 	canvasTextCandidates?: string[];
+	priorityUi?: number;
 }): Promise<{ result: "created" | "updated" | "unchanged"; pointId: string }> {
 	const chunks = await options.storage.getAllChunkData();
 	const normalizedCanvasPath = normalizePath(options.canvasPath);
@@ -138,6 +139,10 @@ export async function ensureCanvasReadingTargetScheduled(options: {
 		},
 		existing?.meta,
 	);
+	const nextPriorityUi =
+		typeof options.priorityUi === "number" && Number.isFinite(options.priorityUi)
+			? options.priorityUi
+			: undefined;
 
 	if (existing) {
 		const existingDeckIds = Array.isArray(existing.deckIds)
@@ -193,6 +198,14 @@ export async function ensureCanvasReadingTargetScheduled(options: {
 			existing.scheduleStatus = "new";
 			changed = true;
 		}
+		if (
+			nextPriorityUi !== undefined &&
+			existing.priorityUi !== nextPriorityUi
+		) {
+			existing.priorityUi = nextPriorityUi;
+			existing.priorityEff = nextPriorityUi;
+			changed = true;
+		}
 		if (JSON.stringify(existing.meta || {}) !== JSON.stringify(nextMeta)) {
 			changed = true;
 		}
@@ -202,7 +215,9 @@ export async function ensureCanvasReadingTargetScheduled(options: {
 
 		existing.updatedAt = now;
 		existing.meta = nextMeta;
-		await options.storage.saveChunkData(existing);
+		await options.storage.saveChunkData(existing, {
+			skipScheduleCacheInvalidate: true,
+		});
 		return { result: "updated", pointId: existing.chunkId };
 	}
 
@@ -221,6 +236,12 @@ export async function ensureCanvasReadingTargetScheduled(options: {
 	chunk.updatedAt = now;
 	chunk.nextRepDate = options.schedulePin.nextRepDate;
 	chunk.meta = nextMeta;
-	await options.storage.saveChunkData(chunk);
+	if (nextPriorityUi !== undefined) {
+		chunk.priorityUi = nextPriorityUi;
+		chunk.priorityEff = nextPriorityUi;
+	}
+	await options.storage.saveChunkData(chunk, {
+		skipScheduleCacheInvalidate: true,
+	});
 	return { result: "created", pointId: chunk.chunkId };
 }

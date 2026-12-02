@@ -62,6 +62,12 @@
     /** 初始高度（优先级高于设置存储） */
     initialHeight?: number;
 
+    /**
+     * 模态窗视口最大化（铺满 overlay，不是浏览器 Fullscreen API，
+     * 也不是工作区 leaf 全屏）。退出时恢复进入前的宽高与位置。
+     */
+    windowMaximized?: boolean;
+
   }
 
   let {
@@ -80,7 +86,8 @@
     modalSizeKey = 'editorModalSize',
     accentColor = 'blue',
     initialWidth,
-    initialHeight
+    initialHeight,
+    windowMaximized = $bindable(false),
   }: Props = $props();
 
   let modalElement = $state<HTMLElement>();
@@ -188,8 +195,30 @@
     }
   });
 
-  // 键盘事件（Escape 已移除，由 Obsidian 原生处理）
-  function handleKeydown(_event: KeyboardEvent) {
+  // Body-mounted ResizableModal must handle Escape itself (Obsidian Modal scope does not apply).
+  // Skip when a nested Obsidian Modal is open so that modal owns Escape first.
+  // Maximized window: first Esc restores windowed size, second Esc closes.
+  function handleKeydown(event: KeyboardEvent) {
+    if (!keyboard || !open || event.key !== "Escape") {
+      return;
+    }
+    if (activeDocument.querySelector(".modal-container .modal")) {
+      return;
+    }
+    event.preventDefault();
+    if (windowMaximized) {
+      windowMaximized = false;
+      return;
+    }
+    handleClose();
+  }
+
+  function canDragWindow(): boolean {
+    return enableWindowDrag && !isMobile && !windowMaximized;
+  }
+
+  function canResizeWindow(): boolean {
+    return Boolean(modalSettings.enableResize) && !isMobile && !windowMaximized;
   }
 
   // 处理关闭
@@ -230,7 +259,7 @@
 
   // 处理拖拽开始
   function handleMouseDown(event: MouseEvent, handle: string) {
-    if (!modalSettings.enableResize) return;
+    if (!canResizeWindow()) return;
 
     //  性能优化：首次拖拽时才初始化
     initializeDragIfNeeded();
@@ -253,7 +282,7 @@
 
   // 处理键盘事件
   function handleKeyDown(event: KeyboardEvent, handle: string) {
-    if (!modalSettings.enableResize) return;
+    if (!canResizeWindow()) return;
 
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
@@ -359,7 +388,7 @@
 
   // 处理标题栏拖拽开始（移动窗口）
   function handleHeaderDragStart(event: MouseEvent) {
-    if (!enableWindowDrag) return;
+    if (!canDragWindow()) return;
 
     // 只允许在标题栏空白区域拖拽，不包括按钮和下拉面板
     const target = event.target as HTMLElement;
@@ -507,6 +536,7 @@
     use:portalToBody
     class:transparent={enableTransparentMask}
     class:is-mobile={isMobile}
+    class:is-window-maximized={windowMaximized}
     style={isMobile && mobileBounds ? `top: ${mobileBounds.top}px; bottom: ${mobileBounds.bottom}px;` : undefined}
     onclick={maskClosable ? (e) => {
       // 只有点击背景时才关闭，且不是刚结束拖拽
@@ -520,12 +550,13 @@
       bind:this={modalElement}
       class="resizable-modal {className}"
       class:is-mobile={isMobile}
-      style:width={isMobile ? '100%' : `${currentWidth}px`}
-      style:height={isMobile ? 'auto' : `${currentHeight}px`}
-      style:max-height={isMobile && mobileBounds ? `${mobileBounds.height - 24}px` : undefined}
-      style:left={enableWindowDrag && !isMobile ? `${windowX}px` : undefined}
-      style:top={enableWindowDrag && !isMobile ? `${windowY}px` : undefined}
-      style:transform={enableWindowDrag && !isMobile ? 'none' : undefined}
+      class:is-window-maximized={windowMaximized}
+      style:width={isMobile || windowMaximized ? '100%' : `${currentWidth}px`}
+      style:height={isMobile && !windowMaximized ? 'auto' : windowMaximized ? '100%' : `${currentHeight}px`}
+      style:max-height={isMobile && mobileBounds && !windowMaximized ? `${mobileBounds.height - 24}px` : undefined}
+      style:left={canDragWindow() ? `${windowX}px` : windowMaximized ? '0' : undefined}
+      style:top={canDragWindow() ? `${windowY}px` : windowMaximized ? '0' : undefined}
+      style:transform={canDragWindow() || windowMaximized ? 'none' : undefined}
       onkeydown={handleModalKeyDown}
       role="dialog"
       aria-modal="true"
@@ -537,16 +568,20 @@
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <header 
           class="modal-header"
-          class:draggable={enableWindowDrag}
+          class:draggable={canDragWindow()}
           class:minimal={!title && !headerActions}
-          onmousedown={enableWindowDrag ? handleHeaderDragStart : undefined}
-          role={enableWindowDrag ? "button" : undefined}
-          aria-label={enableWindowDrag ? "拖拽移动模态窗" : undefined}
-          tabindex={enableWindowDrag ? 0 : undefined}
+          onmousedown={canDragWindow() ? handleHeaderDragStart : undefined}
+          role={canDragWindow() ? "button" : undefined}
+          aria-label={canDragWindow() ? "拖拽移动模态窗" : undefined}
+          tabindex={canDragWindow() ? 0 : undefined}
         >
           <div class="modal-header-left">
             {#if title}
-              <h2 id="modal-title" class="modal-title with-accent-bar accent-{accentColor}">{title}</h2>
+              <h2
+                id="modal-title"
+                class="modal-title with-accent-bar accent-{accentColor}"
+                title={title}
+              >{title}</h2>
             {/if}
           </div>
           
@@ -573,7 +608,7 @@
       {/if}
 
       <!-- 隐藏拖拽区域（当没有header时） -->
-      {#if enableWindowDrag && !title && !closable && !headerActions}
+      {#if canDragWindow() && !title && !closable && !headerActions}
         <!-- 无标题栏时的拖拽按钮 -->
         <button
           type="button"
@@ -597,7 +632,7 @@
       </main>
 
       <!-- 拖拽调整手柄 -->
-      {#if modalSettings.enableResize}
+      {#if canResizeWindow()}
         <!-- 边缘手柄 -->
         <div
           class="resize-handle resize-handle-right"
@@ -788,6 +823,26 @@
     /*  模态窗本体仍然接收事件 */
     pointer-events: auto !important;
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+  }
+
+  /* 模态窗视口最大化：铺满 overlay，保留进入前的宽高/位置状态以便还原 */
+  .resizable-modal-overlay.is-window-maximized {
+    padding: 0;
+    align-items: stretch;
+    justify-content: stretch;
+  }
+
+  .resizable-modal.is-window-maximized {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    min-width: 0;
+    min-height: 0;
+    left: 0 !important;
+    top: 0 !important;
+    border-radius: 0;
+    box-shadow: none;
   }
 
   /*  移动端适配 - 使用动态边界检测 */

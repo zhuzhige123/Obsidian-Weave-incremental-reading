@@ -6,7 +6,7 @@ describe("paragraph-workbench-maturity", () => {
 		vi.doUnmock("../../../../utils/i18n");
 	});
 
-	it("labels surfaces with the experimental badge while maturity is experimental", async () => {
+	it("keeps surface labels plain while maturity is stable", async () => {
 		vi.doMock("../../../../utils/i18n", () => ({
 			i18n: {
 				t: (key: string) =>
@@ -22,10 +22,10 @@ describe("paragraph-workbench-maturity", () => {
 			PARAGRAPH_WORKBENCH_MATURITY,
 		} = await import("../paragraph-workbench-maturity");
 
-		expect(PARAGRAPH_WORKBENCH_MATURITY).toBe("experimental");
-		expect(isParagraphWorkbenchExperimental()).toBe(true);
+		expect(PARAGRAPH_WORKBENCH_MATURITY).toBe("stable");
+		expect(isParagraphWorkbenchExperimental()).toBe(false);
 		expect(labelParagraphWorkbenchSurface("Paragraph workbench")).toBe(
-			"Paragraph workbench · Experimental",
+			"Paragraph workbench",
 		);
 	});
 

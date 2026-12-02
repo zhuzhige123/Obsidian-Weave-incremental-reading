@@ -1,4 +1,5 @@
 import type { IRBlockStats } from "../../types/ir-types";
+import { calculateAgeBoost } from "./IRCoreAlgorithmsV4";
 
 export interface IRCognitiveProfile {
 	importanceScore: number;
@@ -29,9 +30,12 @@ export interface IRCognitiveProfileInput {
 		extracts?: number;
 		cardsCreated?: number;
 		notesWritten?: number;
+		lastShownAt?: number;
 	};
 	nowMs: number;
 	continuityHint?: number;
+	/** 沉底回拉强度；接入 Kernel 计划排序时传入。 */
+	agingStrength?: "low" | "medium" | "high";
 }
 
 export interface IRUtilityContext {
@@ -111,10 +115,15 @@ export class IRCognitiveProfileService {
 					(input.scheduleStatus === "new" ? 1 : 0),
 			),
 		);
+		const ageBoost = calculateAgeBoost(
+			Number(input.stats?.lastShownAt || 0),
+			input.agingStrength ?? "low",
+		);
 		const stalenessScore = roundScore(
 			clampScore(
 				(overdueDays > 0 ? Math.min(4, overdueDays) : 0) +
-					Math.min(3, intervalFactor),
+					Math.min(3, intervalFactor) +
+					Math.min(3, ageBoost),
 			),
 		);
 		const engagementRate = outputs / Math.max(1, impressions || 1);

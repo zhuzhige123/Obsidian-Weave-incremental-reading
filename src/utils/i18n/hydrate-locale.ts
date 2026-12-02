@@ -36,6 +36,8 @@ export function flattenTranslationTree(
 
 /**
  * Overlay flat dotted-key translations onto a cloned base tree.
+ * Only existing base leaves are overwritten; unknown overlay keys are ignored
+ * so partial locale files cannot invent orphan branches.
  * Missing overlay keys keep the base value (graceful partial locales).
  */
 export function applyFlatOverlay(
@@ -43,9 +45,10 @@ export function applyFlatOverlay(
 	flat: Record<string, string>,
 ): TranslationKey {
 	const result = cloneTranslationTree(baseTree);
+	const baseLeaves = flattenTranslationTree(baseTree);
 
 	for (const [dottedKey, text] of Object.entries(flat)) {
-		if (typeof text !== "string") {
+		if (typeof text !== "string" || !(dottedKey in baseLeaves)) {
 			continue;
 		}
 		const parts = dottedKey.split(".");
@@ -54,23 +57,26 @@ export function applyFlatOverlay(
 		}
 
 		let cursor: TranslationKey = result;
+		let pathOk = true;
 		for (let i = 0; i < parts.length - 1; i += 1) {
 			const part = parts[i];
 			if (!part) {
-				continue;
+				pathOk = false;
+				break;
 			}
 			const existing = cursor[part];
 			if (!isTranslationBranch(existing)) {
-				const next: TranslationKey = {};
-				cursor[part] = next;
-				cursor = next;
-			} else {
-				cursor = existing;
+				pathOk = false;
+				break;
 			}
+			cursor = existing;
+		}
+		if (!pathOk) {
+			continue;
 		}
 
 		const leaf = parts[parts.length - 1];
-		if (!leaf) {
+		if (!leaf || typeof cursor[leaf] !== "string") {
 			continue;
 		}
 		cursor[leaf] = text;

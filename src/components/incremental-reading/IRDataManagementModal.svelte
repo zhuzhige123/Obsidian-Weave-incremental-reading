@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { Notice } from 'obsidian';
+  import { Menu, Notice } from 'obsidian';
   import type WeavePlugin from '../../main';
   import { IRDeckDataManagementService } from '../../services/incremental-reading/IRDeckDataManagementService';
   import {
@@ -25,9 +25,12 @@
   } from '../../types/ir-data-management-types';
   import { IR_POINT_STORAGE_VERSION } from '../../types/ir-point-storage-types';
   import { showObsidianConfirm } from '../../utils/obsidian-confirm';
+  import { formatFileSize } from '../../utils/format-file-size';
   import { formatIRDataManagementPathLabel } from '../../utils/ir-data-management-path';
   import { logger } from '../../utils/logger';
   import { obsidianTooltipAction } from '../../utils/obsidian-tooltip-action';
+  import { revealVaultPathBestEffort } from '../../utils/reveal-vault-folder';
+  import { writeSystemClipboardText } from '../../utils/system-clipboard';
   import { tr } from '../../utils/i18n';
   import TabNavigation from '../ui/TabNavigation.svelte';
   import ObsidianIcon from '../ui/ObsidianIcon.svelte';
@@ -563,6 +566,78 @@
     }
   }
 
+  async function promptDeleteVaultTopicFile(file: IRVaultPointFileEntry): Promise<void> {
+    const topicLabel = file.topicName || file.topicId || file.absolutePath;
+    const confirmed = await showObsidianConfirm(
+      plugin.app,
+      t('irDataMgmt.confirm.deleteTopicBody', {
+        topic: topicLabel,
+        pointCount: file.pointCount,
+        path: file.absolutePath,
+      }),
+      {
+        title: t('irDataMgmt.confirm.deleteTopicTitle'),
+        confirmText: t('irDataMgmt.confirm.deleteTopicConfirm'),
+        confirmClass: 'mod-warning',
+      }
+    );
+    if (!confirmed) {
+      return;
+    }
+
+    isBusy = true;
+    try {
+      await service.deleteVaultPointFile(file.absolutePath);
+      new Notice(t('irDataMgmt.notices.topicFileDeleted'));
+      await afterDataMutation();
+    } catch (error) {
+      logger.error('[IRDataManagementModal] delete topic file failed', error);
+      new Notice(t('irDataMgmt.notices.deleteFailed'));
+    } finally {
+      isBusy = false;
+    }
+  }
+
+  async function revealVaultTopicFile(file: IRVaultPointFileEntry): Promise<void> {
+    if (revealVaultPathBestEffort(plugin.app, file.absolutePath)) {
+      return;
+    }
+
+    const copied = await writeSystemClipboardText(file.absolutePath);
+    if (copied) {
+      new Notice(
+        t('irDataMgmt.notices.revealFailedPathCopied', { path: file.absolutePath })
+      );
+      return;
+    }
+
+    new Notice(t('irDataMgmt.notices.revealFailedPathCopied', { path: file.absolutePath }));
+  }
+
+  function openVaultFileActionsMenu(file: IRVaultPointFileEntry, event: MouseEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const menu = new Menu();
+    menu.addItem((item) => {
+      item
+        .setTitle(t('irDataMgmt.vault.menuDelete'))
+        .setIcon('trash-2')
+        .onClick(() => {
+          void promptDeleteVaultTopicFile(file);
+        });
+    });
+    menu.addItem((item) => {
+      item
+        .setTitle(t('irDataMgmt.vault.menuRevealInSystem'))
+        .setIcon('folder-open')
+        .onClick(() => {
+          void revealVaultTopicFile(file);
+        });
+    });
+    menu.showAtMouseEvent(event);
+  }
+
   async function refreshLegacySummary(): Promise<void> {
     try {
       legacySummary = await plugin.inspectLegacyStorageMigration();
@@ -890,7 +965,6 @@
                     <svelte:element this={"tr"}>
                       <td>
                         <div class="ir-data-mgmt__cell-title">{file.topicName || file.topicId}</div>
-                        <div class="ir-data-mgmt__cell-sub">{file.topicId}</div>
                       </td>
                       <td><code class="ir-data-mgmt__path" title={pathInfo.full}>{pathInfo.display}</code></td>
                       <td>{file.invalidPointCount}</td>
@@ -931,7 +1005,6 @@
                   <svelte:element this={"tr"}>
                     <td>
                       <div class="ir-data-mgmt__cell-title">{report.topicName || report.topicId}</div>
-                      <div class="ir-data-mgmt__cell-sub">{report.topicId}</div>
                     </td>
                     <td><code class="ir-data-mgmt__path" title={pathInfo.full}>{pathInfo.display}</code></td>
                     <td>
@@ -973,8 +1046,7 @@
                   {@const pathInfo = formatIRDataManagementPathLabel(file.absolutePath, scanResult.canonicalPointsDir)}
                   <svelte:element this={"tr"}>
                     <td>
-                      <div class="ir-data-mgmt__cell-title">{file.topicName}</div>
-                      <div class="ir-data-mgmt__cell-sub">{file.topicId}</div>
+                      <div class="ir-data-mgmt__cell-title">{file.topicName || file.topicId}</div>
                     </td>
                     <td><code class="ir-data-mgmt__path" title={pathInfo.full}>{pathInfo.display}</code></td>
                     <td>
@@ -1026,21 +1098,20 @@
           <thead>
             <svelte:element this={"tr"}>
               <th>{t('irDataMgmt.columns.topic')}</th>
-              <th>{t('irDataMgmt.columns.path')}</th>
               <th>{t('irDataMgmt.columns.points')}</th>
+              <th>{t('irDataMgmt.columns.fileSize')}</th>
               <th>{t('irDataMgmt.columns.status')}</th>
-                    </svelte:element>
+              <th class="ir-data-mgmt__col-actions">{t('irDataMgmt.columns.actions')}</th>
+            </svelte:element>
           </thead>
           <tbody>
             {#each scanResult.vaultFiles as file (file.absolutePath)}
-              {@const pathInfo = formatIRDataManagementPathLabel(file.absolutePath, scanResult.canonicalPointsDir)}
               <svelte:element this={"tr"}>
                 <td>
-                  <div class="ir-data-mgmt__cell-title">{file.topicName}</div>
-                  <div class="ir-data-mgmt__cell-sub">{file.topicId}</div>
+                  <div class="ir-data-mgmt__cell-title">{file.topicName || file.topicId}</div>
                 </td>
-                <td><code class="ir-data-mgmt__path" title={pathInfo.full}>{pathInfo.display}</code></td>
                 <td>{file.pointCount}</td>
+                <td class="ir-data-mgmt__cell-size">{formatFileSize(file.byteSize)}</td>
                 <td>
                   {#if file.isInCanonicalDir}
                     <span class="ir-data-mgmt__tag is-ok">{t('irDataMgmt.vault.statusInCanonical')}</span>
@@ -1048,7 +1119,19 @@
                     <span class="ir-data-mgmt__tag is-pending">{t('irDataMgmt.vault.statusPending')}</span>
                   {/if}
                 </td>
-                    </svelte:element>
+                <td class="ir-data-mgmt__col-actions">
+                  <button
+                    type="button"
+                    class="clickable-icon ir-data-mgmt__icon-btn ir-data-mgmt__row-menu-btn"
+                    disabled={isBusy}
+                    aria-label={t('irDataMgmt.vault.moreActions')}
+                    title={t('irDataMgmt.vault.moreActions')}
+                    onclick={(event) => openVaultFileActionsMenu(file, event)}
+                  >
+                    <ObsidianIcon name="more-horizontal" size={16} />
+                  </button>
+                </td>
+              </svelte:element>
             {/each}
           </tbody>
         </table>
@@ -1238,8 +1321,7 @@
               {#each scanResult.backupOrphans as entry (entry.absolutePath)}
                 <svelte:element this={"tr"}>
                   <td>
-                    <div class="ir-data-mgmt__cell-title">{entry.topicName}</div>
-                    <div class="ir-data-mgmt__cell-sub">{entry.topicId}</div>
+                    <div class="ir-data-mgmt__cell-title">{entry.topicName || entry.topicId}</div>
                   </td>
                   <td><code class="ir-data-mgmt__path" title={entry.absolutePath}>{entry.relativePath}</code></td>
                   <td>{entry.pointCount}</td>
@@ -1504,6 +1586,40 @@
   .ir-data-mgmt__cell-sub {
     color: var(--text-muted);
     font-size: var(--font-ui-smaller);
+  }
+
+  .ir-data-mgmt__cell-size {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+  }
+
+  .ir-data-mgmt__col-actions {
+    width: 1%;
+    white-space: nowrap;
+    text-align: right;
+    vertical-align: middle;
+  }
+
+  .ir-data-mgmt__table button.ir-data-mgmt__row-menu-btn {
+    appearance: none;
+    -webkit-appearance: none;
+    border: none;
+    box-shadow: none;
+    background: transparent;
+    color: var(--text-muted);
+  }
+
+  .ir-data-mgmt__table button.ir-data-mgmt__row-menu-btn:hover:not(:disabled),
+  .ir-data-mgmt__table button.ir-data-mgmt__row-menu-btn:focus-visible:not(:disabled) {
+    background-color: var(--background-modifier-hover);
+    color: var(--text-normal);
+    border: none;
+    box-shadow: none;
+  }
+
+  .ir-data-mgmt__table button.ir-data-mgmt__row-menu-btn:disabled {
+    opacity: 0.38;
   }
 
   .ir-data-mgmt__path {

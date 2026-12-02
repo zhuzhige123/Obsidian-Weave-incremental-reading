@@ -39,16 +39,23 @@ vi.mock("../IREpubBookmarkTaskService", () => ({
 	isEpubBookmarkTaskId: () => false,
 }));
 
-vi.mock("../IRDueDateIndexService", () => ({
-	getSharedIRDueDateIndexService: () => ({
-		updatePointDueDate: vi.fn().mockResolvedValue(undefined),
-		flushPendingWrites: vi.fn().mockResolvedValue(undefined),
-	}),
-}));
+vi.mock("../IRDueDateIndexService", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../IRDueDateIndexService")>();
+	return {
+		...actual,
+		getSharedIRDueDateIndexService: () => ({
+			updatePointDueDate: vi.fn().mockResolvedValue(undefined),
+			flushPendingWrites: vi.fn().mockResolvedValue(undefined),
+		}),
+	};
+});
+
+const calendarInvalidateMock = vi.fn();
 
 vi.mock("../IRCalendarQueryService", () => ({
 	getSharedIRCalendarQueryService: () => ({
-		invalidate: vi.fn(),
+		invalidate: calendarInvalidateMock,
+		buildQueryCacheKeyForDeckIds: () => "__all__::__default__",
 	}),
 }));
 
@@ -58,9 +65,12 @@ vi.mock("../IRWorkspaceSnapshotService", () => ({
 	}),
 }));
 
+const patchLeanEntryFieldsMock = vi.fn();
+
 vi.mock("../IRScheduleIndexService", () => ({
 	getSharedIRScheduleIndexService: () => ({
 		invalidate: vi.fn(),
+		patchLeanEntryFields: patchLeanEntryFieldsMock,
 		getScheduleSources: vi.fn().mockResolvedValue({
 			scheduleFingerprint: "fp-test",
 			chunks: [],
@@ -70,6 +80,12 @@ vi.mock("../IRScheduleIndexService", () => ({
 			generatedAt: Date.now(),
 			fromCache: true,
 		}),
+	}),
+}));
+
+vi.mock("../IRProjectionRuntime", () => ({
+	getSharedIRProjectionRuntime: () => ({
+		markStale: vi.fn(),
 	}),
 }));
 
@@ -123,6 +139,7 @@ describe("IRPointScheduleMutator", () => {
 		initializeMock.mockResolvedValue(undefined);
 		getChunkDataMock.mockResolvedValue({ chunkId: "chunk-1" });
 		updateChunkScheduleMock.mockResolvedValue(undefined);
+		patchLeanEntryFieldsMock.mockResolvedValue("fp-patched");
 	});
 
 	it("writes chunk schedule via chunk adapter", async () => {
@@ -143,5 +160,61 @@ describe("IRPointScheduleMutator", () => {
 			}),
 			expect.objectContaining({ skipScheduleCacheInvalidate: true }),
 		);
+		expect(patchLeanEntryFieldsMock).toHaveBeenCalledWith(
+			"chunk-1",
+			expect.objectContaining({
+				nextRepDate: 2000,
+				status: "scheduled",
+			}),
+		);
+		expect(calendarInvalidateMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				dayIndex: "keys",
+				priorityDateKeys: expect.any(Array),
+			}),
+		);
+	});
+
+	it("writes doneReason and doneAt for archive mutations", async () => {
+		const service = new IRPointScheduleMutator({} as any);
+		await service.mutateFromBlock(
+			{
+				id: "chunk-1",
+				nextRepDate: 1000,
+				status: "queued",
+			} as any,
+			{
+				scheduleStatus: "done",
+				doneReason: "archived",
+				doneAt: 1_700_000_000_000,
+			},
+		);
+
+		expect(updateChunkScheduleMock).toHaveBeenCalledWith(
+			"chunk-1",
+			expect.objectContaining({
+				scheduleStatus: "done",
+				doneReason: "archived",
+				doneAt: 1_700_000_000_000,
+			}),
+			expect.objectContaining({ skipScheduleCacheInvalidate: true }),
+		);
+	});
+
+	it("applies doneReason onto block for bookmark persistence", () => {
+		const next = applyScheduleMutationToBlock(
+			{
+				id: "chunk-1",
+				status: "queued",
+			} as any,
+			{
+				scheduleStatus: "done",
+				doneReason: "archived",
+				doneAt: 123,
+			},
+		);
+		expect(next.status).toBe("done");
+		expect(next.doneReason).toBe("archived");
+		expect(next.doneAt).toBe(123);
 	});
 });

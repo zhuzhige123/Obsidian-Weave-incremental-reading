@@ -1,5 +1,6 @@
 import type { ScheduleItem } from "./IRCalendarScheduleItem";
 import { IRCognitiveProfileService } from "./IRCognitiveProfileService";
+import { normalizeIRPriorityDisplayNumber } from "./IRPriorityDisplay";
 import type { IRPlannedScheduleItem } from "./IRScheduleKernel";
 
 const profileService = new IRCognitiveProfileService();
@@ -176,7 +177,7 @@ export function patchScheduleItemPriorityFields(
 
 	return {
 		...item,
-		priority: priorityUi,
+		priority: normalizeIRPriorityDisplayNumber(priorityUi, priorityUi),
 		explanation,
 	};
 }

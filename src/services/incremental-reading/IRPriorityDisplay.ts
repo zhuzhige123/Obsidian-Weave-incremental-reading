@@ -102,3 +102,39 @@ export function getIRPriorityTextColor(
 	}
 	return getIRPriorityPalette(priority).text;
 }
+
+/**
+ * 展示轴数值归一：保留 1 位小数，消除 IEEE754 噪声（如 6.199999999999999 → 6.2）。
+ * 不改变滑条写入的 0.5 步进量化（见 clampParagraphPriorityUi）。
+ */
+export function normalizeIRPriorityDisplayNumber(
+	priority: number | undefined | null,
+	fallback = 0,
+): number {
+	const raw = typeof priority === "number" ? priority : Number(priority);
+	const numeric = Number.isFinite(raw)
+		? raw
+		: Number.isFinite(fallback)
+			? fallback
+			: 0;
+	return Math.round(numeric * 10) / 10;
+}
+
+/**
+ * 展示用优先级数值：与滑条 `toFixed(1)` 对齐；整数不带小数点。
+ */
+export function formatIRPriorityValue(
+	priority: number | undefined | null,
+	fallback = 0,
+): string {
+	const rounded = normalizeIRPriorityDisplayNumber(priority, fallback);
+	return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+/** 列表徽章文案：`P6.2` */
+export function formatIRPriorityLabel(
+	priority: number | undefined | null,
+	fallback = 0,
+): string {
+	return `P${formatIRPriorityValue(priority, fallback)}`;
+}

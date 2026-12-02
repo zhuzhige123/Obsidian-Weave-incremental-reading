@@ -37,7 +37,6 @@ import { getSharedIRWorkspaceSnapshotService, type IRWorkspaceDataSnapshot } fro
 import {
 	type IRTraceSourceKind,
 	buildIRTraceOverviewStats,
-	collectTraceCardMatches,
 	detectTraceSourceKind,
 	normalizeTraceDocumentKey,
 	normalizeTraceSubunitKey,
@@ -222,37 +221,11 @@ export interface IRAnalyticsMonitoringSummary {
 	linkedOutcomeRate: number;
 }
 
-export interface IRAnalyticsSourceBreakdownChild {
-	key: string;
-	label: string;
-	itemCount: number;
-	activeCount: number;
-	extracts: number;
-	cardsCreated: number;
-	notesWritten: number;
-	isUnmapped?: boolean;
-}
-
-export interface IRAnalyticsSourceBreakdown {
-	key: string;
-	label: string;
-	subtitle: string;
-	sourceKind: IRTraceSourceKind;
-	materialType: IRAnalyticsMaterialType;
-	itemCount: number;
-	activeCount: number;
-	extracts: number;
-	cardsCreated: number;
-	notesWritten: number;
-	children: IRAnalyticsSourceBreakdownChild[];
-}
-
 export interface IRAnalyticsSnapshot {
 	scopeMode: IRAnalyticsMode;
 	scopeKey: string | null;
 	scopeLabel: string;
 	sources: IRAnalyticsSourceOption[];
-	sourceBreakdown: IRAnalyticsSourceBreakdown[];
 	overview: IRAnalyticsOverview;
 	activityTrend: IRAnalyticsActivityPoint[];
 	quantityTrend: IRAnalyticsQuantityPoint[];
@@ -1005,11 +978,6 @@ export class IRAnalyticsService {
 				tagLabelByKey,
 			),
 			sources,
-			sourceBreakdown: this.buildSourceBreakdown(
-				filteredUnits,
-				cards,
-				extractCardIds,
-			),
 			overview: this.buildOverview(
 				filteredUnits,
 				sessionSecondsByBlockId,
@@ -1461,193 +1429,6 @@ export class IRAnalyticsService {
 			actionExtracts,
 			actionNotesWritten,
 		};
-	}
-
-	private buildSourceBreakdown(
-		units: IRAnalyticsUnit[],
-		cards: Card[],
-		extractCardIds: Set<string>,
-	): IRAnalyticsSourceBreakdown[] {
-		if (!units.length) {
-			return [];
-		}
-
-		const cardMatches = collectTraceCardMatches({ cards, extractCardIds });
-		const matchesByDocument = new Map<string, typeof cardMatches>();
-		for (const match of cardMatches) {
-			const current = matchesByDocument.get(match.sourceDocumentKey) || [];
-			current.push(match);
-			matchesByDocument.set(match.sourceDocumentKey, current);
-		}
-
-		const unitGroups = new Map<string, IRAnalyticsUnit[]>();
-		for (const unit of units) {
-			const current = unitGroups.get(unit.sourceDocumentKey) || [];
-			current.push(unit);
-			unitGroups.set(unit.sourceDocumentKey, current);
-		}
-
-		return Array.from(unitGroups.entries())
-			.map(([documentKey, documentUnits]) => {
-				const firstUnit = documentUnits[0];
-				const documentMatches = matchesByDocument.get(documentKey) || [];
-				const docStats = this.summarizeCardMatches(documentMatches);
-				const notesWritten = new Set(
-					documentUnits.flatMap((unit) =>
-						resolveAssociatedNotePaths({
-							associatedNotePath: unit.associatedNotePath,
-							associatedNotePaths: unit.associatedNotePaths,
-						}),
-					),
-				).size;
-				const itemCount = documentUnits.length;
-				const activeCount = documentUnits.filter(
-					(unit) => !isClosedStatus(unit.status),
-				).length;
-				const children = this.buildSourceBreakdownChildren(
-					documentUnits,
-					documentMatches,
-				);
-
-				return {
-					key: documentKey,
-					label: firstUnit.title,
-					subtitle: this.buildSourceBreakdownSubtitle(
-						firstUnit.sourceKind,
-						documentKey,
-					),
-					sourceKind: firstUnit.sourceKind,
-					materialType: firstUnit.materialType,
-					itemCount,
-					activeCount,
-					extracts: docStats.extracts,
-					cardsCreated: docStats.cardsCreated,
-					notesWritten,
-					children,
-				} satisfies IRAnalyticsSourceBreakdown;
-			})
-			.sort((a, b) => {
-				if (b.cardsCreated !== a.cardsCreated)
-					return b.cardsCreated - a.cardsCreated;
-				if (b.extracts !== a.extracts) return b.extracts - a.extracts;
-				if (b.activeCount !== a.activeCount)
-					return b.activeCount - a.activeCount;
-				return a.label.localeCompare(b.label, "zh-CN");
-			})
-			.slice(0, 12);
-	}
-
-	private buildSourceBreakdownChildren(
-		documentUnits: IRAnalyticsUnit[],
-		documentMatches: ReturnType<typeof collectTraceCardMatches>,
-	): IRAnalyticsSourceBreakdownChild[] {
-		const sourceKind = documentUnits[0]?.sourceKind;
-		if (sourceKind !== "pdf" && sourceKind !== "epub") {
-			return [];
-		}
-
-		const childGroups = new Map<string, IRAnalyticsUnit[]>();
-		for (const unit of documentUnits) {
-			const childKey = unit.sourceSubunitKey || "";
-			if (!childKey) {
-				continue;
-			}
-			const current = childGroups.get(childKey) || [];
-			current.push(unit);
-			childGroups.set(childKey, current);
-		}
-
-		let mappedExtracts = 0;
-		let mappedCards = 0;
-		const children: IRAnalyticsSourceBreakdownChild[] = Array.from(
-			childGroups.entries(),
-		)
-			.map(([childKey, childUnits]) => {
-				const childMatches = documentMatches.filter(
-					(match) => match.sourceSubunitKey === childKey,
-				);
-				const childStats = this.summarizeCardMatches(childMatches);
-				mappedExtracts += childStats.extracts;
-				mappedCards += childStats.cardsCreated;
-				const notesWritten = new Set(
-					childUnits.flatMap((unit) =>
-						resolveAssociatedNotePaths({
-							associatedNotePath: unit.associatedNotePath,
-							associatedNotePaths: unit.associatedNotePaths,
-						}),
-					),
-				).size;
-				return {
-					key: childKey,
-					label: childUnits[0]?.title || "未命名书签",
-					itemCount: childUnits.length,
-					activeCount: childUnits.filter((unit) => !isClosedStatus(unit.status))
-						.length,
-					extracts: childStats.extracts,
-					cardsCreated: childStats.cardsCreated,
-					notesWritten,
-				} satisfies IRAnalyticsSourceBreakdownChild;
-			})
-			.sort((a, b) => {
-				if (b.cardsCreated !== a.cardsCreated)
-					return b.cardsCreated - a.cardsCreated;
-				if (b.extracts !== a.extracts) return b.extracts - a.extracts;
-				if (b.activeCount !== a.activeCount)
-					return b.activeCount - a.activeCount;
-				return a.label.localeCompare(b.label, "zh-CN");
-			});
-
-		const totalStats = this.summarizeCardMatches(documentMatches);
-		const unmappedExtracts = Math.max(0, totalStats.extracts - mappedExtracts);
-		const unmappedCards = Math.max(0, totalStats.cardsCreated - mappedCards);
-		if (unmappedExtracts > 0 || unmappedCards > 0) {
-			children.push({
-				key: "__unmapped__",
-				label: "未定位到目录书签",
-				itemCount: 0,
-				activeCount: 0,
-				extracts: unmappedExtracts,
-				cardsCreated: unmappedCards,
-				notesWritten: 0,
-				isUnmapped: true,
-			});
-		}
-
-		return children;
-	}
-
-	private summarizeCardMatches(
-		matches: ReturnType<typeof collectTraceCardMatches>,
-	): {
-		extracts: number;
-		cardsCreated: number;
-	} {
-		let extracts = 0;
-		let cardsCreated = 0;
-		for (const match of matches) {
-			if (match.isExtract) {
-				extracts += 1;
-			} else {
-				cardsCreated += 1;
-			}
-		}
-		return { extracts, cardsCreated };
-	}
-
-	private buildSourceBreakdownSubtitle(
-		sourceKind: IRTraceSourceKind,
-		documentKey: string,
-	): string {
-		if (sourceKind === "pdf") {
-			return `PDF · ${documentKey}`;
-		}
-		if (sourceKind === "epub") {
-			return `EPUB · ${documentKey}`;
-		}
-		if (sourceKind === "markdown") {
-			return `Markdown · ${documentKey}`;
-		}
-		return documentKey;
 	}
 
 	private buildReadingMaterialByPath(

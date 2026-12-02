@@ -20,10 +20,7 @@ export const DEFAULT_IR_CALENDAR_SIDEBAR_SETTINGS: IRCalendarSidebarSettings = {
 	showReadingPointTypeLabels: false,
 	showMissingSourceIndicators: true,
 	hideTodayCompletedReadingPoints: false,
-	backgroundWall: {
-		imagePath: "",
-		fadePercent: 72,
-	},
+	hideArchivedReadingPoints: false,
 };
 
 function resolveCalendarViewMode(
@@ -62,6 +59,7 @@ export function buildDefaultIncrementalReadingSettings(
 		selectionQuickCreateSourceDocumentBacklinkPosition: "start",
 		appendSourceDocumentBacklinkOnSplitImport: false,
 		markdownBlockFocusModeEnabled: false,
+		/** @deprecated Removed dual presets; always universal default after normalize. */
 		scheduleStrategy: "processing",
 		dailyTimeBudgetMinutes: 40,
 		flowStretchPercent: 15,
@@ -88,9 +86,6 @@ export function buildDefaultIncrementalReadingSettings(
 		},
 		calendarSidebar: {
 			...DEFAULT_IR_CALENDAR_SIDEBAR_SETTINGS,
-			backgroundWall: {
-				...DEFAULT_IR_CALENDAR_SIDEBAR_SETTINGS.backgroundWall,
-			},
 		},
 		paragraphWorkbench: resolveParagraphWorkbenchDisplaySettings(),
 	};
@@ -99,21 +94,17 @@ export function buildDefaultIncrementalReadingSettings(
 export function normalizeIRCalendarSidebarSettings(
 	settings?: Partial<IRCalendarSidebarSettings> | null,
 ): IRCalendarSidebarSettings {
+	const {
+		backgroundWall: _legacyBackgroundWall,
+		...restSettings
+	} = (settings ?? {}) as Partial<IRCalendarSidebarSettings> & {
+		backgroundWall?: unknown;
+	};
+	void _legacyBackgroundWall;
 	return {
 		...DEFAULT_IR_CALENDAR_SIDEBAR_SETTINGS,
-		...(settings ?? {}),
-		calendarViewMode: resolveCalendarViewMode(settings?.calendarViewMode),
-		backgroundWall: {
-			...DEFAULT_IR_CALENDAR_SIDEBAR_SETTINGS.backgroundWall,
-			...(settings?.backgroundWall ?? {}),
-			imagePath: String(settings?.backgroundWall?.imagePath || "").trim(),
-			fadePercent: Number.isFinite(
-				Number(settings?.backgroundWall?.fadePercent),
-			)
-				? Number(settings?.backgroundWall?.fadePercent)
-				: DEFAULT_IR_CALENDAR_SIDEBAR_SETTINGS.backgroundWall?.fadePercent ??
-				  72,
-		},
+		...restSettings,
+		calendarViewMode: resolveCalendarViewMode(restSettings.calendarViewMode),
 	};
 }
 
@@ -163,6 +154,8 @@ export function normalizeIncrementalReadingSettings(
 	return {
 		...defaults,
 		...restSettings,
+		// One-shot migration: drop processing/reading-list dual presets; universal defaults only.
+		scheduleStrategy: "processing",
 		// 已合并进 weaveParentFolder：不再单独持久化自定义 importFolder，读取时由 resolveIRImportFolder 从数据根推导
 		importFolder: "",
 		selectionQuickCreateLastFolder: String(

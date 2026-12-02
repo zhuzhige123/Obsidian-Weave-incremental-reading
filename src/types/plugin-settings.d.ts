@@ -18,10 +18,25 @@ export type IRParagraphWorkbenchTransitionStyle =
 	| "settle"
 	| "slide";
 
+export interface IRParagraphWorkbenchRoamSettings {
+	/** When non-empty, roam only within these folders (prefix match). */
+	includeFolders?: string[];
+	/** Always skipped during roam (prefix match). IR data root is also skipped at runtime. */
+	excludeFolders?: string[];
+}
+
 export interface IRParagraphWorkbenchDisplaySettings {
 	fontScale?: number;
 	surfaceStyle?: IRParagraphWorkbenchSurfaceStyle;
 	transitionStyle?: IRParagraphWorkbenchTransitionStyle;
+	/**
+	 * When true, calendar materials-list click opens the paragraph workbench
+	 * for Markdown reading points that carry an Obsidian block id (`#^…`).
+	 * Canvas / EPUB / PDF always use native open+focus. Default: true.
+	 */
+	openMarkdownBlockPointsInWorkbench?: boolean;
+	/** Default cross-file random-roam scope for the paragraph workbench. */
+	roam?: IRParagraphWorkbenchRoamSettings;
 }
 
 export interface IRCalendarSidebarSettings {
@@ -35,10 +50,8 @@ export interface IRCalendarSidebarSettings {
 	showMissingSourceIndicators?: boolean;
 	/** When true, hide reading points already completed today from today's material list. Default: false. */
 	hideTodayCompletedReadingPoints?: boolean;
-	backgroundWall?: {
-		imagePath?: string;
-		fadePercent?: number;
-	};
+	/** When true, hide schedule-archived (done) reading points from the material list. Default: false. */
+	hideArchivedReadingPoints?: boolean;
 }
 
 /**
@@ -150,8 +163,8 @@ export interface IncrementalReadingSettings {
 	readingTargetDefaultNoteBacked?: boolean;
 
 	/**
-	 * Markdown 块聚焦阅读：淡化非当前正文/标注块。
-	 * 默认关闭，避免安装/更新后编辑器显示异常；用户启用后会持久化。
+	 * Markdown 块聚焦阅读（全局）：淡化非当前正文/标注块，点击/光标切换当前块。
+	 * 与 IR 溯源无强绑定；默认关闭，启用后持久化。
 	 * @default false
 	 */
 	markdownBlockFocusModeEnabled?: boolean;
@@ -169,10 +182,8 @@ export interface IncrementalReadingSettings {
 	// ============================================
 
 	/**
-	 * 调度策略
-	 * - 'processing': 加工流（同日可多次回访）
-	 * - 'reading-list': 阅读清单（每天最多1次）
-	 * @default 'processing'
+	 * @deprecated Dual presets removed. Normalize always forces `"processing"`
+	 * (universal defaults). Kept for reading older data.json only.
 	 */
 	scheduleStrategy?: "processing" | "reading-list";
 
@@ -350,9 +361,16 @@ export const DEFAULT_IR_SETTINGS: IncrementalReadingSettings = {
 		showReadingPointTypeLabels: false,
 		showMissingSourceIndicators: true,
 		hideTodayCompletedReadingPoints: false,
-		backgroundWall: {
-			imagePath: "",
-			fadePercent: 72,
+		hideArchivedReadingPoints: false,
+	},
+	paragraphWorkbench: {
+		fontScale: 100,
+		surfaceStyle: "spotlight",
+		transitionStyle: "settle",
+		openMarkdownBlockPointsInWorkbench: true,
+		roam: {
+			includeFolders: [],
+			excludeFolders: [],
 		},
 	},
 };

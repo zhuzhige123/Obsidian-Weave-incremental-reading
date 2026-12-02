@@ -11,6 +11,20 @@ const {
 	getPointIdsForDateMock,
 	mergeDueIndexMock,
 	getCalendarProgressMock,
+	warmDiskCacheForShellMock,
+	warmDiskCacheStrictMock,
+	peekWarmScheduleSourcesMock,
+	peekWarmLeanEntriesMock,
+	getScheduleSourcesMock,
+	reconcileStaleIndexMock,
+	applyWarmScheduleSourcesToMemoryMock,
+	applyWarmLeanEntriesToMemoryMock,
+	rebuildFromWarmScheduleSourcesMock,
+	rebuildFromWarmLeanEntriesMock,
+	refreshPointFilesIndexFromVaultMock,
+	pointStorageInitializeMock,
+	dueWarmDiskCacheMock,
+	runHeavyLoadMock,
 } = vi.hoisted(() => ({
 	hasFreshProjectionMock: vi.fn(),
 	tryHydrateDateKeysMock: vi.fn(),
@@ -22,6 +36,27 @@ const {
 	getPointIdsForDateMock: vi.fn(),
 	mergeDueIndexMock: vi.fn(),
 	getCalendarProgressMock: vi.fn(),
+	warmDiskCacheForShellMock: vi.fn(),
+	warmDiskCacheStrictMock: vi.fn(),
+	peekWarmScheduleSourcesMock: vi.fn(),
+	peekWarmLeanEntriesMock: vi.fn(),
+	getScheduleSourcesMock: vi.fn(),
+	reconcileStaleIndexMock: vi.fn(),
+	applyWarmScheduleSourcesToMemoryMock: vi.fn(),
+	applyWarmLeanEntriesToMemoryMock: vi.fn(),
+	rebuildFromWarmScheduleSourcesMock: vi.fn(),
+	rebuildFromWarmLeanEntriesMock: vi.fn(),
+	refreshPointFilesIndexFromVaultMock: vi.fn(),
+	pointStorageInitializeMock: vi.fn(),
+	dueWarmDiskCacheMock: vi.fn(),
+	runHeavyLoadMock: vi.fn(),
+}));
+
+vi.mock("../IRCalendarBackgroundLoadCoordinator", () => ({
+	getSharedIRCalendarBackgroundLoadCoordinator: () => ({
+		shouldDeferWarmup: vi.fn().mockReturnValue(false),
+		runHeavyLoad: runHeavyLoadMock,
+	}),
 }));
 
 vi.mock("../IRCalendarDayIndexService", () => ({
@@ -45,19 +80,24 @@ vi.mock("../IRCalendarQueryService", () => ({
 
 vi.mock("../IRPointStorageService", () => ({
 	getSharedIRPointStorageService: () => ({
-		initialize: vi.fn().mockResolvedValue(undefined),
+		initialize: pointStorageInitializeMock,
 		getPointFilesIndexRevision: vi.fn().mockResolvedValue("revision"),
+		refreshPointFilesIndexFromVault: refreshPointFilesIndexFromVaultMock,
+		normalizePointFileNamingForMaintenance: vi
+			.fn()
+			.mockResolvedValue(undefined),
 	}),
 }));
 
 vi.mock("../IRScheduleIndexService", () => ({
 	getSharedIRScheduleIndexService: () => ({
 		peekScheduleFingerprint: peekScheduleFingerprintMock,
-		peekWarmScheduleSources: vi.fn().mockResolvedValue(null),
-		warmDiskCache: vi.fn().mockResolvedValue(true),
-		getScheduleSources: vi
-			.fn()
-			.mockResolvedValue({ scheduleFingerprint: "schedule-fp" }),
+		peekWarmScheduleSources: peekWarmScheduleSourcesMock,
+		peekWarmLeanEntries: peekWarmLeanEntriesMock,
+		warmDiskCache: warmDiskCacheStrictMock,
+		warmDiskCacheForShell: warmDiskCacheForShellMock,
+		getScheduleSources: getScheduleSourcesMock,
+		reconcileStaleIndex: reconcileStaleIndexMock,
 	}),
 }));
 
@@ -72,9 +112,12 @@ vi.mock("../IRDueDateIndexService", () => ({
 	getSharedIRDueDateIndexService: () => ({
 		getPointIdsForDate: getPointIdsForDateMock,
 		getCalendarDuePointIdsForDate: getPointIdsForDateMock,
-		warmDiskCache: vi.fn().mockResolvedValue(true),
+		warmDiskCache: dueWarmDiskCacheMock,
 		isMemoryStoreEmpty: vi.fn().mockReturnValue(false),
-		rebuildFromWarmScheduleSources: vi.fn().mockResolvedValue(undefined),
+		applyWarmScheduleSourcesToMemory: applyWarmScheduleSourcesToMemoryMock,
+		applyWarmLeanEntriesToMemory: applyWarmLeanEntriesToMemoryMock,
+		rebuildFromWarmScheduleSources: rebuildFromWarmScheduleSourcesMock,
+		rebuildFromWarmLeanEntries: rebuildFromWarmLeanEntriesMock,
 	}),
 }));
 
@@ -86,6 +129,10 @@ vi.mock("../IRDueDateDayHydrateService", async (importOriginal) => {
 	};
 });
 
+import {
+	getIRColdStartMetrics,
+	resetIRColdStartMetrics,
+} from "../IRColdStartMetrics";
 import { getSharedIRProjectionRuntime } from "../IRProjectionRuntime";
 
 describe("IRProjectionRuntime", () => {
@@ -93,11 +140,57 @@ describe("IRProjectionRuntime", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		resetIRColdStartMetrics();
 		getSharedIRProjectionRuntime(app).markStale();
 		hasFreshProjectionMock.mockResolvedValue(false);
 		peekScheduleFingerprintMock.mockResolvedValue("schedule-fp");
 		getPointIdsForDateMock.mockResolvedValue([]);
 		getCalendarProgressMock.mockResolvedValue({});
+		pointStorageInitializeMock.mockResolvedValue(undefined);
+		warmDiskCacheForShellMock.mockResolvedValue(true);
+		warmDiskCacheStrictMock.mockResolvedValue(true);
+		dueWarmDiskCacheMock.mockResolvedValue(true);
+		peekWarmLeanEntriesMock.mockResolvedValue([
+			{
+				id: "c1",
+				kind: "chunk",
+				deckId: "deck-1",
+				nextRepDate: 1,
+				status: "new",
+				title: "Point",
+				sourcePath: "a.md",
+				updatedAt: "2026-06-19T00:00:00.000Z",
+				priority: 5,
+				intervalDays: 1,
+			},
+		]);
+		peekWarmScheduleSourcesMock.mockResolvedValue({
+			chunks: [{ chunkId: "c1", nextRepDate: 1 }],
+			blocks: [],
+			pdfTasks: [],
+			epubTasks: [],
+			scheduleFingerprint: "schedule-fp",
+			generatedAt: Date.now(),
+			fromCache: true,
+		});
+		getScheduleSourcesMock.mockResolvedValue({
+			scheduleFingerprint: "schedule-fp",
+		});
+		reconcileStaleIndexMock.mockResolvedValue(true);
+		rebuildFromWarmScheduleSourcesMock.mockResolvedValue(undefined);
+		rebuildFromWarmLeanEntriesMock.mockResolvedValue(undefined);
+		runHeavyLoadMock.mockImplementation(
+			async (_owner: string, task: () => Promise<unknown>) => task(),
+		);
+		refreshPointFilesIndexFromVaultMock.mockResolvedValue({
+			scanned: 0,
+			topicCount: 0,
+			duplicateTopicGroups: 0,
+			added: 0,
+			updated: 0,
+			removed: 0,
+			conflicts: [],
+		});
 		tryHydrateDateKeysMock.mockResolvedValue({
 			materialsByDate: new Map([["2026-06-19", [{ id: "p1" }]]]),
 			daySummaries: new Map([["2026-06-19", { totalCount: 1 }]]),
@@ -262,12 +355,53 @@ describe("IRProjectionRuntime", () => {
 		expect(result.level).toBe("R2_month");
 		expect(result.projection?.source).toBe("day_index");
 		expect(result.monthHeatmap?.get("2026-06")).toEqual({ "2026-06-19": 2 });
-		// 有壳也要 warm-only due 补洞，避免今日切片为空时只剩历史回顾。
+		// 有壳也要 due 补洞；首屏禁止按 id 读 .irdeck，禁止全量 listPointSnapshots。
 		expect(mergeDueIndexMock).toHaveBeenCalledWith(
 			app,
 			expect.objectContaining({
 				allowPointSnapshotFallback: false,
 			}),
 		);
+		// 壳路径：内存纠正 due，禁止同步落盘重建。
+		expect(applyWarmLeanEntriesToMemoryMock).toHaveBeenCalled();
+		expect(rebuildFromWarmLeanEntriesMock).not.toHaveBeenCalled();
+		expect(rebuildFromWarmScheduleSourcesMock).not.toHaveBeenCalled();
+		expect(refreshPointFilesIndexFromVaultMock).not.toHaveBeenCalled();
+		expect(getScheduleSourcesMock).not.toHaveBeenCalled();
+		expect(getIRColdStartMetrics().shellReadyMs).not.toBeNull();
+	});
+
+	it("preloadColdStartCaches uses shell warm and does not flush due or scan vault", async () => {
+		const runtime = getSharedIRProjectionRuntime(app);
+		await runtime.preloadColdStartCaches();
+
+		expect(warmDiskCacheForShellMock).toHaveBeenCalled();
+		expect(applyWarmLeanEntriesToMemoryMock).toHaveBeenCalled();
+		expect(rebuildFromWarmLeanEntriesMock).not.toHaveBeenCalled();
+		expect(rebuildFromWarmScheduleSourcesMock).not.toHaveBeenCalled();
+		expect(refreshPointFilesIndexFromVaultMock).not.toHaveBeenCalled();
+		expect(getScheduleSourcesMock).not.toHaveBeenCalled();
+	});
+
+	it("verifyColdStartCaches refreshes vault index and persists due rebuild", async () => {
+		const runtime = getSharedIRProjectionRuntime(app);
+		await runtime.verifyColdStartCaches();
+
+		expect(refreshPointFilesIndexFromVaultMock).toHaveBeenCalled();
+		expect(warmDiskCacheStrictMock).toHaveBeenCalled();
+		expect(rebuildFromWarmLeanEntriesMock).toHaveBeenCalled();
+		expect(getIRColdStartMetrics().bgRebuildMs).not.toBeNull();
+	});
+
+	it("verifyColdStartCaches reconciles schedule when strict warm misses", async () => {
+		warmDiskCacheStrictMock
+			.mockResolvedValueOnce(false)
+			.mockResolvedValueOnce(true);
+		const runtime = getSharedIRProjectionRuntime(app);
+		await runtime.verifyColdStartCaches();
+
+		expect(reconcileStaleIndexMock).toHaveBeenCalled();
+		expect(getScheduleSourcesMock).not.toHaveBeenCalled();
+		expect(rebuildFromWarmLeanEntriesMock).toHaveBeenCalled();
 	});
 });

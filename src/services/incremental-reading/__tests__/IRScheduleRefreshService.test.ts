@@ -62,6 +62,22 @@ vi.mock("../IRDueDateIndexService", () => ({
 	}),
 }));
 
+vi.mock("../IRProjectedScheduleSummary", () => ({
+	getProjectedScheduleSummary: vi.fn(async (_app: unknown, input: { schedule: unknown }) => ({
+		schedule: input.schedule,
+		dayLoadsByDate: new Map(),
+		dayLoadsByDeckId: new Map(),
+	})),
+}));
+
+vi.mock("../IRScheduleFingerprint", () => ({
+	buildScheduleFingerprintFromWorkspace: () => "workspace-fp",
+}));
+
+vi.mock("../IRCalendarCommittedDueMaterials", () => ({
+	buildCalendarMaterialsByCommittedDue: () => new Map([["2026-05-29", []]]),
+}));
+
 vi.mock("../../../utils/logger", () => ({
 	logger: {
 		error: vi.fn(),
@@ -72,6 +88,7 @@ vi.mock("../../../utils/logger", () => ({
 import {
 	IR_DATA_UPDATED_EVENT,
 	broadcastIRDataUpdated,
+	isFullInvalidationRecomputeReason,
 	recomputeAndBroadcastIRData,
 } from "../IRScheduleRefreshService";
 
@@ -185,6 +202,13 @@ describe("IRScheduleRefreshService", () => {
 		const [event] = (globalThis as any).window.dispatchEvent.mock.calls[0];
 		expect(event.type).toBe(IR_DATA_UPDATED_EVENT);
 		expect(event.detail).toEqual(detail);
+	});
+
+	it("marks ui_refresh / import as full-invalidation reasons for sidebar force refresh", () => {
+		expect(isFullInvalidationRecomputeReason("ui_refresh")).toBe(true);
+		expect(isFullInvalidationRecomputeReason("import_materials")).toBe(true);
+		expect(isFullInvalidationRecomputeReason("archive_block")).toBe(false);
+		expect(isFullInvalidationRecomputeReason(undefined)).toBe(false);
 	});
 
 	it("broadcasts a lightweight IR update without full cache invalidation by default", () => {

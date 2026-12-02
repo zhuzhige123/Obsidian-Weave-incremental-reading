@@ -110,6 +110,21 @@ describe("IRReadingPointBatchService", () => {
 		expect(result).toEqual({ total: 2, success: 2, failed: 0, skipped: 0 });
 	});
 
+	it("invalidates with content scope after successful topic moves", async () => {
+		const service = new IRReadingPointBatchService(app, {
+			resolveBlockV4: vi.fn(),
+		});
+		(service as any).topicMigration.movePointToTopic = vi.fn(async () => ({
+			changed: true,
+		}));
+		const invalidate = vi.fn();
+		(service as any).storage.invalidateScheduleRuntimeCaches = invalidate;
+
+		await service.batchMoveTopic([makeMaterial("point-1")], "deck-a");
+
+		expect(invalidate).toHaveBeenCalledWith({ scope: "content" });
+	});
+
 	it("counts unchanged topic moves as skipped rather than success", async () => {
 		const service = new IRReadingPointBatchService(app, {
 			resolveBlockV4: vi.fn(),

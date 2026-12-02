@@ -15,8 +15,12 @@ import {
 	findSegmentLastContentLineIndex,
 	formatObsidianBlockId,
 	generateObsidianBlockId,
+	isManagedIrObsidianBlockId,
 	resolveLegacyBlockResumeLink,
+	resolveManagedIrBlockIdFromReadingPointMeta,
 	resolveObsidianBlockRangeAroundLines,
+	stripObsidianBlockIdFromContent,
+	stripObsidianBlockIdFromLine,
 } from "../paragraph-block-reference";
 
 describe("paragraph-block-reference", () => {
@@ -156,6 +160,36 @@ describe("paragraph-block-reference", () => {
 		expect(result.lines[2]).toBe("");
 		expect(result.lines[3]).toBe("下一段");
 		expect(result.insertedTrailingBlank).toBe(false);
+	});
+
+	it("strips managed IR block ids from markdown lines/content", () => {
+		expect(isManagedIrObsidianBlockId("IR-zpv7wxv3")).toBe(true);
+		expect(isManagedIrObsidianBlockId("user-note")).toBe(false);
+		expect(
+			stripObsidianBlockIdFromLine(
+				"语言是集体的天才？ ^IR-zpv7wxv3",
+				"IR-zpv7wxv3",
+			),
+		).toBe("语言是集体的天才？");
+		expect(
+			stripObsidianBlockIdFromContent(
+				"前言\n\n正文 ^IR-abc12345\n\n下一段",
+				"IR-abc12345",
+			),
+		).toEqual({
+			nextContent: "前言\n\n正文\n\n下一段",
+			changed: true,
+		});
+		expect(
+			resolveManagedIrBlockIdFromReadingPointMeta({
+				resumeLink: "![[Notes/demo.md#^IR-zpv7wxv3|标题]]",
+			}),
+		).toBe("IR-zpv7wxv3");
+		expect(
+			resolveManagedIrBlockIdFromReadingPointMeta({
+				resumeLink: "![[Notes/demo.md#^user-note]]",
+			}),
+		).toBeNull();
 	});
 
 	it("detects duplicate blocks by obsidian block id in notes", () => {

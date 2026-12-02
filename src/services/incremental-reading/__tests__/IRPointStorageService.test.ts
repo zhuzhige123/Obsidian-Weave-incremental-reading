@@ -548,13 +548,15 @@ describe("IRPointStorageService", () => {
 		const service = new IRPointStorageService(app);
 
 		const snapshots = await service.listPointSnapshots();
-		const pointIndex = JSON.parse(
-			files.get(getPointFilesIndexPath(app)) || "{}",
-		);
-
 		expect(snapshots).toHaveLength(1);
 		expect(snapshots[0]?.topicId).toBe("topic-history");
 		expect(snapshots[0]?.topicName).toBe("历史专题");
+
+		// 索引写入在维护/verify 路径，不挡首屏 list。
+		await service.refreshPointFilesIndexFromVault();
+		const pointIndex = JSON.parse(
+			files.get(getPointFilesIndexPath(app)) || "{}",
+		);
 		expect(pointIndex.files).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
@@ -715,6 +717,66 @@ chunk body`,
 		expect(pointFile.points[0].source.path).toBe("Docs/Source.md");
 		expect(pointFile.points[0].source.title).toBe("Source Title");
 		expect(files.has(normalizeTestPath(v2Paths.ir.materialsIndex))).toBe(false);
+	});
+
+	it("persists archive doneReason when syncing chunk points", async () => {
+		const v2Paths = getV2Paths("");
+		const { app, files } = createMemoryApp({
+			"Docs/Source.md": "body",
+		});
+		const service = new IRPointStorageService(app);
+
+		await service.syncChunkPoint(
+			{
+				chunkId: "chunk-archived",
+				sourceId: "source-1",
+				filePath: "Docs/Source.md",
+				topicIds: ["topic-1"],
+				deckIds: ["topic-1"],
+				priorityUi: 5,
+				priorityEff: 5,
+				intervalDays: 1,
+				nextRepDate: 1713261600000,
+				scheduleStatus: "done",
+				doneReason: "archived",
+				doneAt: 1713261600000,
+				stats: {
+					impressions: 1,
+					extracts: 0,
+					cardsCreated: 0,
+					notesWritten: 0,
+					totalReadingTimeSec: 0,
+					lastInteraction: 1713261600000,
+					lastShownAt: 1713261600000,
+					effectiveReadingTimeSec: 0,
+				},
+				meta: {},
+				createdAt: 1713261600000,
+				updatedAt: 1713261600000,
+			} as any,
+			{
+				source: {
+					sourceId: "source-1",
+					originalPath: "Docs/Source.md",
+					rawFilePath: "Docs/Source.md",
+					indexFilePath: "",
+					chunkIds: ["chunk-archived"],
+					title: "Source",
+					tagGroup: "default",
+					createdAt: 1713261600000,
+					updatedAt: 1713261600000,
+				},
+				topicNamesById: new Map([["topic-1", "Topic One"]]),
+			},
+		);
+
+		const pointIndex = JSON.parse(
+			files.get(getPointFilesIndexPath(app)) || "{}",
+		);
+		const pointFilePath = getIndexedPointFilePath(v2Paths, pointIndex);
+		const pointFile = JSON.parse(files.get(pointFilePath) || "{}");
+		expect(pointFile.points[0].schedule.status).toBe("done");
+		expect(pointFile.points[0].schedule.doneReason).toBe("archived");
 	});
 
 	it("prefers chunk.meta.tagGroup over source.tagGroup when syncing chunk points", async () => {
@@ -913,7 +975,7 @@ body`,
 		]);
 	});
 
-	it("normalizes legacy point shard filenames to .irdeck during baseline initialization", async () => {
+	it("normalizes legacy point shard filenames to .irdeck during maintenance naming pass", async () => {
 		const v2Paths = getV2Paths("");
 		const { app, files } = createMemoryApp({
 			[v2Paths.ir.pointFilesIndex]: JSON.stringify({
@@ -976,6 +1038,7 @@ body`,
 		});
 		const service = new IRPointStorageService(app);
 
+		await service.normalizePointFileNamingForMaintenance();
 		const snapshots = await service.listPointSnapshots();
 
 		expect(snapshots).toHaveLength(1);
@@ -1601,7 +1664,7 @@ body`,
 	it("keeps one index row per visible .irdeck path and loads snapshots from duplicate topic files", async () => {
 		const v2Paths = getV2Paths("");
 		const pathA = `${v2Paths.ir.root}/points/Duplicate Topic.irdeck`;
-		const pathB = "Topics/Duplicate Topic.irdeck";
+		const pathB = `${v2Paths.ir.root}/points/Duplicate Topic.part2.irdeck`;
 		const { app, files } = createMemoryApp(
 			{
 				[pathA]: JSON.stringify({
@@ -1619,7 +1682,7 @@ body`,
 					points: [{ id: "point-b", relations: { topicIds: ["topic-dup"] } }],
 				}),
 			},
-			[`${v2Paths.ir.root}/points`, "Topics"],
+			[`${v2Paths.ir.root}/points`],
 		);
 		const service = new IRPointStorageService(app);
 
@@ -1644,9 +1707,10 @@ body`,
 		expect(Object.keys(decks)).toEqual(["topic-dup"]);
 	});
 
-	it("indexes vault-scattered .irdeck files at their current vault paths", async () => {
+	it("runtime refresh only indexes pointsDir; scattered decks stay for data-management scan", async () => {
 		const v2Paths = getV2Paths("");
 		const vaultDeckPath = "Topics/Vault Topic.irdeck";
+		const canonicalDeckPath = `${v2Paths.ir.root}/points/Canonical Topic.irdeck`;
 		const { app, files } = createMemoryApp(
 			{
 				[vaultDeckPath]: JSON.stringify({
@@ -1656,8 +1720,20 @@ body`,
 					updatedAt: "2026-04-16T10:00:00.000Z",
 					points: [
 						{
-							id: "point-1",
+							id: "point-scattered",
 							relations: { topicIds: ["topic-vault"] },
+						},
+					],
+				}),
+				[canonicalDeckPath]: JSON.stringify({
+					schemaVersion: IR_POINT_STORAGE_VERSION,
+					topicId: "topic-canonical",
+					topicName: "Canonical Topic",
+					updatedAt: "2026-04-16T10:00:00.000Z",
+					points: [
+						{
+							id: "point-canonical",
+							relations: { topicIds: ["topic-canonical"] },
 						},
 					],
 				}),
@@ -1667,20 +1743,29 @@ body`,
 		const service = new IRPointStorageService(app);
 
 		const refreshResult = await service.refreshPointFilesIndexFromVault();
-		expect(refreshResult.scanned).toBeGreaterThan(0);
+		expect(refreshResult.scanned).toBe(1);
 		expect(refreshResult.added).toBe(1);
 
 		const pointIndex = JSON.parse(
 			files.get(getPointFilesIndexPath(app)) || "{}",
 		);
 		expect(pointIndex.files).toHaveLength(1);
-		expect(pointIndex.files[0]?.file).toBe(normalizeTestPath(vaultDeckPath));
+		expect(pointIndex.files[0]?.file).toBe(
+			normalizeTestPath(canonicalDeckPath),
+		);
 		expect(files.has(normalizeTestPath(vaultDeckPath))).toBe(true);
+
+		const scattered = await service.collectScatteredVaultPointFilePaths();
+		expect(scattered.map(normalizeTestPath).sort()).toEqual(
+			[
+				normalizeTestPath(canonicalDeckPath),
+				normalizeTestPath(vaultDeckPath),
+			].sort(),
+		);
+		const scatteredCatalog = await service.listScatteredPointFileCatalogEntries();
 		expect(
-			files.has(
-				normalizeTestPath(`${v2Paths.ir.root}/points/Vault Topic.irdeck`),
-			),
-		).toBe(false);
+			scatteredCatalog.map((entry) => entry.topicId).sort(),
+		).toEqual(["topic-canonical", "topic-vault"]);
 	});
 
 	it("migrates legacy blocks when only decks.json alias remains", async () => {
@@ -2040,6 +2125,7 @@ body`,
 		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 		const service = new IRPointStorageService(app);
 		await service.initialize();
+		await service.normalizePointFileNamingForMaintenance();
 
 		const decks = await service.listPointDecks();
 		expect(decks["topic-root-path"]?.name).toBe("Imported Book");
@@ -2230,6 +2316,59 @@ body`,
 		expect(irdeckWrites).toHaveLength(0);
 		expect(files.get(normalizeTestPath(pointPath))).toBe(original);
 		writeSpy.mockRestore();
+	});
+
+	it("ensureRuntimeBaseline does not scan vault for point-files index refresh", async () => {
+		const { app } = createMemoryApp();
+		const service = new IRPointStorageService(app);
+		const refreshSpy = vi
+			.spyOn(service, "refreshPointFilesIndexFromVault")
+			.mockResolvedValue({
+				scanned: 0,
+				topicCount: 0,
+				duplicateTopicGroups: 0,
+				added: 0,
+				updated: 0,
+				removed: 0,
+				conflicts: [],
+			});
+
+		await service.ensureRuntimeBaseline();
+
+		expect(refreshSpy).not.toHaveBeenCalled();
+		refreshSpy.mockRestore();
+	});
+
+	it("listPointDecks prefers point-files-index without reading .irdeck bodies", async () => {
+		const v2Paths = getV2Paths("");
+		const pointPath = `${v2Paths.ir.root}/points/Shell Topic.irdeck`;
+		const { app } = createMemoryApp({
+			[pointPath]: JSON.stringify(
+				{
+					schemaVersion: 1,
+					topicId: "topic-shell",
+					topicName: "Shell Topic",
+					updatedAt: "2026-04-16T10:00:00.000Z",
+					points: [{ id: "p1", kind: "chunk", schedule: { status: "new" } }],
+				},
+				null,
+				2,
+			),
+		});
+		const service = new IRPointStorageService(app);
+		await service.initialize();
+		await service.refreshPointFilesIndexFromVault();
+
+		const readSpy = vi.spyOn(app.vault.adapter, "read");
+		readSpy.mockClear();
+		const decks = await service.listPointDecks();
+		expect(decks["topic-shell"]?.name).toBe("Shell Topic");
+
+		const irdeckReads = readSpy.mock.calls.filter((args) =>
+			normalizeTestPath(String(args[0] || "")).endsWith(".irdeck"),
+		);
+		expect(irdeckReads).toHaveLength(0);
+		readSpy.mockRestore();
 	});
 
 	it("runDeferredVaultMutations can normalize invalid source paths on disk", async () => {

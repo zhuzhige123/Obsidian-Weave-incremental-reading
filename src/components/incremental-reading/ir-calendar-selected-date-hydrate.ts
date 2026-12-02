@@ -58,12 +58,15 @@ export interface ActiveDayReadingListEmptyKindInput {
 	unfilteredCount: number;
 	activeTagFilter: string;
 	hideTodayCompleted: boolean;
+	/** When true, archived/done rows are hidden from the list. */
+	hideArchived?: boolean;
 	isToday: boolean;
 }
 
 export type ActiveDayReadingListEmptyKind =
 	| "none"
 	| "completed_hidden"
+	| "archived_hidden"
 	| "day_empty";
 
 /**
@@ -90,6 +93,9 @@ export function resolveActiveDayReadingListEmptyKind(
 		input.unfilteredCount > 0
 	) {
 		return "completed_hidden";
+	}
+	if (input.hideArchived && input.unfilteredCount > 0) {
+		return "archived_hidden";
 	}
 	return "day_empty";
 }

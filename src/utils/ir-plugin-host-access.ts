@@ -39,6 +39,7 @@ export function readAdvancedScheduleSettingsSnapshot(
 
 		return {
 			...defaults,
+			scheduleStrategy: "processing",
 			dailyTimeBudgetMinutes:
 				ir.dailyTimeBudgetMinutes ?? defaults.dailyTimeBudgetMinutes,
 			flowStretchPercent: clampFlowStretchPercent(

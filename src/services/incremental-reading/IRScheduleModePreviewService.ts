@@ -7,12 +7,13 @@ import {
 	DEFAULT_IR_BLOCK_META,
 	DEFAULT_IR_BLOCK_STATS,
 } from "../../types/ir-types";
+import { calculateNextRepDateAtLocalMidnight } from "../../utils/ir-local-date-key";
 import type { ScheduleItem } from "./IRCalendarScheduleItem";
+import { M_BASE, calculatePsi } from "./IRCoreAlgorithmsV4";
 import {
-	M_BASE,
-	calculateNextRepDate,
-	calculatePsi,
-} from "./IRCoreAlgorithmsV4";
+	resolveScheduleMenuDefaultIntervals,
+	resolveScheduleMenuIntervalMultipliers,
+} from "./ir-schedule-strategy";
 
 export type IRScheduleMenuAction = "intensive" | "normal" | "slow" | "postpone";
 
@@ -55,24 +56,6 @@ export function scheduleItemToPreviewBlockV4(item: ScheduleItem): IRBlockV4 {
 		updatedAt: Date.now(),
 	};
 }
-
-const SCHEDULING_DEFAULT_INTERVALS: Record<
-	Exclude<IRScheduleMenuAction, "postpone">,
-	number
-> = {
-	intensive: 1,
-	normal: 3,
-	slow: 7,
-};
-
-const INTERVAL_MULTIPLIERS: Record<
-	Exclude<IRScheduleMenuAction, "postpone">,
-	number
-> = {
-	intensive: 0.5,
-	normal: 1,
-	slow: 1.8,
-};
 
 export interface IRScheduleModePreviewInput {
 	block: IRBlockV4;
@@ -158,8 +141,9 @@ export function clearManualPostponeCount(blockV4: IRBlockV4): IRBlockV4 {
 }
 
 /**
- * Tier-A：单点公式计算某调度模式下的下次复习块（无全库重算、无磁盘 I/O）。
+ * Tier-A：单点公式计算某调度模式下的下次出现块（无全库重算、无磁盘 I/O）。
  * 强化/正常/放缓表示「安排处理」，清零推迟计数。
+ * 与月历菜单、completeBlockV4 共用此真源；间隔落在本地日 00:00。
  */
 export function computeScheduleModeAdjustedBlock(
 	blockV4: IRBlockV4,
@@ -167,6 +151,8 @@ export function computeScheduleModeAdjustedBlock(
 	input: IRScheduleModePreviewInput,
 ): IRBlockV4 {
 	const advancedSettings = input.advancedSettings;
+	const defaultIntervals = resolveScheduleMenuDefaultIntervals();
+	const multipliers = resolveScheduleMenuIntervalMultipliers();
 	const mGroup =
 		advancedSettings.enableTagGroupPrior === true
 			? Math.max(0.1, Number(input.tagGroupIntervalFactor ?? 1) || 1)
@@ -176,7 +162,7 @@ export function computeScheduleModeAdjustedBlock(
 
 	let intervalDays: number;
 	if (currentInterval <= 1) {
-		intervalDays = SCHEDULING_DEFAULT_INTERVALS[mode];
+		intervalDays = defaultIntervals[mode];
 	} else {
 		const psi = calculatePsi(priorityEff);
 		intervalDays = Math.round(
@@ -184,7 +170,7 @@ export function computeScheduleModeAdjustedBlock(
 				(advancedSettings.defaultIntervalFactor ?? M_BASE) *
 				mGroup *
 				psi *
-				INTERVAL_MULTIPLIERS[mode],
+				multipliers[mode],
 		);
 	}
 
@@ -192,7 +178,7 @@ export function computeScheduleModeAdjustedBlock(
 		intervalDays,
 		advancedSettings.maxIntervalDays ?? 365,
 	);
-	const nextRepDate = calculateNextRepDate(intervalDays);
+	const nextRepDate = calculateNextRepDateAtLocalMidnight(intervalDays);
 
 	return clearManualPostponeCount(
 		withManualScheduleMeta(blockV4, nextRepDate, {

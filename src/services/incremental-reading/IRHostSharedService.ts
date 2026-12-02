@@ -71,6 +71,8 @@ export interface IREnsureExternalDocumentChunkScheduledOptions {
 	webUrl?: string;
 	/** 网页选区摘录，写入 chunk.meta.notes */
 	webSelectionExcerpt?: string;
+	/** 连续优先级轴（0–10）；未传则保持已有值 / 默认 5 */
+	priorityUi?: number;
 }
 
 const IR_FOLDER_SUBSCRIPTION_NEW_BADGE_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
@@ -469,6 +471,11 @@ export class IRHostSharedService {
 		const nextWebSelectionExcerpt = String(
 			options?.webSelectionExcerpt || "",
 		).trim();
+		const nextPriorityUi =
+			typeof options?.priorityUi === "number" &&
+			Number.isFinite(options.priorityUi)
+				? options.priorityUi
+				: undefined;
 		const pinToToday = options?.pinToToday === true;
 		const scheduleDate = options?.scheduleDate
 			? new Date(options.scheduleDate)
@@ -643,6 +650,14 @@ export class IRHostSharedService {
 				changed = true;
 			}
 			if (
+				nextPriorityUi !== undefined &&
+				existing.priorityUi !== nextPriorityUi
+			) {
+				existing.priorityUi = nextPriorityUi;
+				existing.priorityEff = nextPriorityUi;
+				changed = true;
+			}
+			if (
 				!shouldPinSchedule &&
 				existingMeta.sourceSequenceLocked !== undefined
 			) {
@@ -683,6 +698,10 @@ export class IRHostSharedService {
 		chunk.deckTag = deckTag;
 		chunk.updatedAt = now;
 		chunk.nextRepDate = resolvedNextRepDate;
+		if (nextPriorityUi !== undefined) {
+			chunk.priorityUi = nextPriorityUi;
+			chunk.priorityEff = nextPriorityUi;
+		}
 		chunk.meta = {
 			...DEFAULT_IR_BLOCK_META,
 			...(chunk.meta || {}),

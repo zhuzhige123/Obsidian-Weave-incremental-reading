@@ -184,7 +184,8 @@ export class IRRefreshScheduler {
 					const startedAt = Date.now();
 					const runtime = getSharedIRProjectionRuntime(this.app);
 					try {
-						await runtime.preloadColdStartCaches();
+						// 壳预热不挡首屏；此处错峰做 revision / due 落盘 / 专题索引扫库。
+						await runtime.verifyColdStartCaches();
 						const todayKey = getLocalTodayDateKey();
 						const projectionFresh = await runtime.shouldSkipBackgroundReconcile(
 							{
@@ -238,13 +239,20 @@ export class IRRefreshScheduler {
 							const tagGroupService = new IRTagGroupService(this.app);
 							await tagGroupService.initialize();
 
-							// 优先 peek warm，避免 bootstrap 强制 getScheduleSources → 全量重建。
-							const warmSources = await getSharedIRScheduleIndexService(this.app)
-								.peekWarmScheduleSources()
+							// 优先 peek lean/warm，避免 bootstrap 强制 getScheduleSources → 全量重建。
+							const scheduleIndex = getSharedIRScheduleIndexService(this.app);
+							const leanEntries = await scheduleIndex
+								.peekWarmLeanEntries()
 								.catch(() => null);
+							const warmSources =
+								leanEntries && leanEntries.length > 0
+									? true
+									: await scheduleIndex
+											.peekWarmScheduleSources()
+											.catch(() => null);
 							if (!warmSources) {
-								await getSharedIRScheduleIndexService(this.app)
-									.getScheduleSources()
+								await scheduleIndex
+									.reconcileStaleIndex()
 									.catch(() => undefined);
 							}
 

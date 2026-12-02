@@ -2,7 +2,11 @@ import { getLanguage } from "obsidian";
 import { derived, get, writable } from "svelte/store";
 import { logger } from "../utils/logger";
 import { vaultStorage } from "../utils/vault-local-storage";
-import { applyFlatOverlay } from "./i18n/hydrate-locale";
+import fallbackLocaleZhCNJson from "./i18n/generated/zh-CN.json";
+import {
+	loadLocaleModule,
+	SUPPORTED_I18N_LANGUAGES,
+} from "./i18n/locale-loaders";
 import {
 	type PluginUiLanguagePreference,
 	SUPPORTED_LANGUAGES,
@@ -10,11 +14,6 @@ import {
 	normalizePluginUiLanguagePreference,
 	resolveHostLanguage,
 } from "./i18n/locale-registry";
-import jaJpFlat from "./i18n/locales/ja-JP.json";
-import koKrFlat from "./i18n/locales/ko-KR.json";
-import ruRuFlat from "./i18n/locales/ru-RU.json";
-import zhTwFlat from "./i18n/locales/zh-TW.json";
-import { translationOverrides, translations } from "./i18n/resources";
 import type {
 	I18nConfig,
 	SupportedLanguage,
@@ -35,53 +34,93 @@ export {
 	SUPPORTED_LANGUAGES,
 } from "./i18n/plugin-ui-language";
 
-function isTranslationBranch(
-	value: string | TranslationKey | undefined,
-): value is TranslationKey {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
+const I18N_FALLBACK_LANGUAGE: SupportedLanguage = "zh-CN";
+const fallbackLocaleZhCN = fallbackLocaleZhCNJson as TranslationKey;
+
+const translationCatalogCache = new Map<SupportedLanguage, TranslationKey>([
+	["zh-CN", fallbackLocaleZhCN],
+]);
+const localeLoadInflight = new Map<SupportedLanguage, Promise<TranslationKey>>();
+
+function isSupportedLanguage(value: string): value is SupportedLanguage {
+	return (SUPPORTED_I18N_LANGUAGES as string[]).includes(value);
 }
 
-function mergeTranslationTrees(
-	base: TranslationKey,
-	override?: TranslationKey,
-): TranslationKey {
-	if (!override) {
-		return { ...base };
+export async function ensureI18nLocale(
+	language: SupportedLanguage,
+): Promise<TranslationKey> {
+	const cached = translationCatalogCache.get(language);
+	if (cached) {
+		return cached;
 	}
-
-	const merged: TranslationKey = { ...base };
-
-	for (const [key, overrideValue] of Object.entries(override)) {
-		const baseValue = merged[key];
-
-		if (isTranslationBranch(baseValue) && isTranslationBranch(overrideValue)) {
-			merged[key] = mergeTranslationTrees(baseValue, overrideValue);
-			continue;
-		}
-
-		merged[key] = overrideValue;
+	const inflight = localeLoadInflight.get(language);
+	if (inflight) {
+		return inflight;
 	}
-
-	return merged;
+	const loadPromise = loadLocaleModule(language)
+		.then((locale) => {
+			translationCatalogCache.set(language, locale);
+			localeLoadInflight.delete(language);
+			return locale;
+		})
+		.catch((error) => {
+			localeLoadInflight.delete(language);
+			logger.warn(`[i18n] Failed to load locale ${language}`, error);
+			throw error;
+		});
+	localeLoadInflight.set(language, loadPromise);
+	return loadPromise;
 }
 
-const zhCnMerged = mergeTranslationTrees(
-	translations["zh-CN"],
-	translationOverrides["zh-CN"],
-);
-const enUsMerged = mergeTranslationTrees(
-	translations["en-US"],
-	translationOverrides["en-US"],
-);
+/** Load active locale plus its fallback chain (always includes zh-CN). */
+export async function ensureI18nLocalesForLanguage(
+	primary: SupportedLanguage,
+): Promise<void> {
+	const needed = new Set<SupportedLanguage>([primary, I18N_FALLBACK_LANGUAGE]);
+	let cursor: SupportedLanguage | null = getLocaleFallback(primary);
+	while (cursor) {
+		needed.add(cursor);
+		cursor = getLocaleFallback(cursor);
+	}
+	await Promise.all([...needed].map((language) => ensureI18nLocale(language)));
+}
 
-export const translationCatalog: Record<SupportedLanguage, TranslationKey> = {
-	"zh-CN": zhCnMerged,
-	"en-US": enUsMerged,
-	"ja-JP": applyFlatOverlay(enUsMerged, jaJpFlat as Record<string, string>),
-	"ko-KR": applyFlatOverlay(enUsMerged, koKrFlat as Record<string, string>),
-	"ru-RU": applyFlatOverlay(enUsMerged, ruRuFlat as Record<string, string>),
-	"zh-TW": applyFlatOverlay(zhCnMerged, zhTwFlat as Record<string, string>),
-};
+/** @internal test helper */
+export async function preloadAllI18nLocalesForTests(): Promise<void> {
+	await Promise.all(
+		SUPPORTED_I18N_LANGUAGES.map((language) => ensureI18nLocale(language)),
+	);
+}
+
+function getTranslationCatalogEntry(language: SupportedLanguage): TranslationKey {
+	return translationCatalogCache.get(language) ?? fallbackLocaleZhCN;
+}
+
+export const translationCatalog: Record<SupportedLanguage, TranslationKey> =
+	new Proxy({} as Record<SupportedLanguage, TranslationKey>, {
+		get(_target, property) {
+			if (typeof property !== "string" || !isSupportedLanguage(property)) {
+				return undefined;
+			}
+			return getTranslationCatalogEntry(property);
+		},
+		ownKeys() {
+			return [...SUPPORTED_I18N_LANGUAGES];
+		},
+		getOwnPropertyDescriptor(_target, property) {
+			if (typeof property !== "string" || !isSupportedLanguage(property)) {
+				return undefined;
+			}
+			return {
+				configurable: true,
+				enumerable: true,
+				get: () => getTranslationCatalogEntry(property),
+			};
+		},
+		has(_target, property) {
+			return typeof property === "string" && isSupportedLanguage(property);
+		},
+	});
 
 export function flattenTranslationLeafKeys(
 	tree: TranslationKey,
@@ -239,6 +278,7 @@ export function applyPluginUiLanguagePreference(
 	currentLanguage.set(resolvedLanguage);
 	lastDetectedLanguage = resolvedLanguage;
 	stableDetectionCount = REQUIRED_STABLE_DETECTIONS;
+	void ensureI18nLocalesForLanguage(resolvedLanguage);
 	return resolvedLanguage;
 }
 
@@ -260,16 +300,24 @@ export function syncI18nWithObsidianLanguage(): SupportedLanguage {
 		get(currentLanguage) !== detectedLang
 	) {
 		currentLanguage.set(detectedLang);
+		void ensureI18nLocalesForLanguage(detectedLang);
 	}
 	return detectedLang;
 }
 
 /**
- * 初始化国际化系统 - 检测Obsidian语言并设置
- * 应在插件onload时调用
+ * 初始化国际化：应用语言偏好并确保对应 locale（含回退链）已加载。
+ * 应在 loadSettings 之后 await。
  */
-export function initI18n(): void {
-	syncI18nWithObsidianLanguage();
+export async function initI18n(
+	preference?: unknown,
+): Promise<SupportedLanguage> {
+	const language =
+		preference === undefined
+			? (syncI18nWithObsidianLanguage(), get(currentLanguage))
+			: applyPluginUiLanguagePreference(preference);
+	await ensureI18nLocalesForLanguage(language);
+	return language;
 }
 export const i18nConfig = writable<I18nConfig>(defaultConfig);
 
@@ -386,6 +434,7 @@ export class I18nService {
 	setLanguage(language: SupportedLanguage): void {
 		if (this.config.supportedLanguages.includes(language)) {
 			currentLanguage.set(language);
+			void ensureI18nLocalesForLanguage(language);
 		} else {
 			logger.warn(`Unsupported language: ${language}`);
 		}

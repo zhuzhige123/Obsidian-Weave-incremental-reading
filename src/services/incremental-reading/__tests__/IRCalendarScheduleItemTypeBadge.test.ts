@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ScheduleItem } from "../IRCalendarScheduleItem";
 import {
+	indexScheduleItemTypesForDay,
 	matchesScheduleItemTypeSearch,
 	normalizeScheduleItemTypeSearchToken,
 	resolveScheduleItemTypeBadge,
@@ -115,5 +116,29 @@ describe("resolveScheduleItemTypeBadge", () => {
 		expect(
 			matchesScheduleItemTypeSearch(app, mdMaterial, ["markdown", "pdf"], []),
 		).toBe(true);
+	});
+});
+
+describe("indexScheduleItemTypesForDay", () => {
+	it("keeps unique types in first-seen order and caps at three", () => {
+		const app = { metadataCache: { getCache: () => null } } as any;
+
+		expect(
+			indexScheduleItemTypesForDay(app, [
+				makeMaterial({ id: "md-1", sourceFile: "Notes/A.md" }),
+				makeMaterial({ id: "md-2", sourceFile: "Notes/B.md" }),
+				makeMaterial({
+					id: "pdf-1",
+					sourceType: "pdf",
+					sourceFile: "Books/A.pdf",
+				}),
+				makeMaterial({
+					id: "epub-1",
+					sourceType: "epub",
+					sourceFile: "Books/A.epub",
+				}),
+				makeMaterial({ id: "canvas-1", sourceFile: "Maps/Topic.canvas" }),
+			]),
+		).toEqual(["md", "pdf", "epub"]);
 	});
 });

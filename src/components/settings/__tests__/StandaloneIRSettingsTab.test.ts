@@ -7,7 +7,7 @@ vi.mock("../../../utils/i18n", () => ({
 }));
 
 describe("StandaloneIRSettingsTab", () => {
-	it("exposes getSettingDefinitions with searchable aliases for Obsidian 1.13+", async () => {
+	it("exposes host plus per-tab definitions for Obsidian 1.13+ search jump", async () => {
 		const { StandaloneIRSettingsTab } = await import(
 			"../StandaloneIRSettingsTab"
 		);
@@ -26,12 +26,19 @@ describe("StandaloneIRSettingsTab", () => {
 		const tab = new StandaloneIRSettingsTab({} as never, plugin as never);
 		const definitions = tab.getSettingDefinitions();
 
-		expect(definitions).toHaveLength(1);
+		expect(definitions.length).toBeGreaterThan(1);
 		expect(definitions[0]?.name).toBe("Weave Incremental Reading");
 		expect(definitions[0]?.desc).toBe("Standalone IR settings");
 		expect(typeof definitions[0]?.render).toBe("function");
 		expect(definitions[0]?.aliases).toEqual(
 			expect.arrayContaining(buildStandaloneIRSettingsSearchAliases()),
 		);
+
+		const schedulingDef = definitions.find((definition) =>
+			String(definition.name).includes("coreScheduling"),
+		);
+		expect(schedulingDef).toBeTruthy();
+		expect(typeof schedulingDef?.action).toBe("function");
+		expect(typeof schedulingDef?.render).toBe("function");
 	});
 });

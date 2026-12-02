@@ -1,11 +1,13 @@
 import type { App } from "obsidian";
 import { getPluginPaths } from "../../config/paths";
 import { DirectoryUtils } from "../../utils/directory-utils";
+import { formatLocalDateKeyFromTimestamp } from "../../utils/ir-local-date-key";
 import { logger } from "../../utils/logger";
 import {
 	type IRScheduleIndexSources,
 	getSharedIRScheduleIndexService,
 } from "./IRScheduleIndexService";
+import type { IRScheduleLeanEntry } from "./IRScheduleLeanIndex";
 
 const DUE_DATE_INDEX_VERSION = "1.0.0";
 
@@ -21,18 +23,7 @@ type DueDateIndexSourceSlice = Pick<
 	"chunks" | "pdfTasks" | "epubTasks"
 >;
 
-export function formatDueDateKeyFromTimestamp(
-	timestamp: number | undefined | null,
-): string | null {
-	if (!timestamp || !Number.isFinite(timestamp) || timestamp <= 0) {
-		return null;
-	}
-	const date = new Date(timestamp);
-	const year = date.getFullYear();
-	const month = String(date.getMonth() + 1).padStart(2, "0");
-	const day = String(date.getDate()).padStart(2, "0");
-	return `${year}-${month}-${day}`;
-}
+export const formatDueDateKeyFromTimestamp = formatLocalDateKeyFromTimestamp;
 
 function createEmptyDueDateIndexStore(): IRDueDateIndexStore {
 	return {
@@ -76,6 +67,8 @@ export class IRDueDateIndexService {
 	private memoryStore: IRDueDateIndexStore | null = null;
 	private writeTimer: number | null = null;
 	private pendingWrite = false;
+	/** todayKey → unique overdue point ids; rebuilt on store mutation / day change. */
+	private overdueIdsCache: { todayKey: string; ids: string[] } | null = null;
 
 	constructor(private readonly app: App) {}
 
@@ -87,6 +80,7 @@ export class IRDueDateIndexService {
 		await this.flushPendingWrites();
 		this.memoryStore = null;
 		this.pendingWrite = false;
+		this.overdueIdsCache = null;
 	}
 
 	/**
@@ -102,6 +96,7 @@ export class IRDueDateIndexService {
 			return false;
 		}
 		this.memoryStore = disk;
+		this.overdueIdsCache = null;
 		logger.debug("[IRDueDateIndexService] due-date index warmed from disk", {
 			dateCount: Object.keys(disk.byDate || {}).length,
 			pointCount: Object.keys(disk.byPointId || {}).length,
@@ -110,17 +105,68 @@ export class IRDueDateIndexService {
 	}
 
 	/**
-	 * 用已 warm 的 schedule 源在内存重建 due 倒排（不触发 getScheduleSources）。
-	 * 供冷启动：schedule 命中而 due 磁盘缺失时补齐。
+	 * 用已 warm 的 schedule 源在内存重建 due 倒排（不触发 getScheduleSources、不落盘）。
+	 * 供首屏壳：O(index) CPU，避免冷启动同步写 due 挡 UI。
+	 */
+	applyWarmScheduleSourcesToMemory(sources: DueDateIndexSourceSlice): void {
+		this.applySourcesToMemoryStore(sources);
+	}
+
+	/**
+	 * 用瘦 schedule 条目在内存重建 due（O(N) CPU，不读正文、不展开 stub）。
+	 */
+	applyWarmLeanEntriesToMemory(entries: IRScheduleLeanEntry[]): void {
+		const byDate: Record<string, string[]> = {};
+		const byPointId: Record<string, string> = {};
+		for (const entry of entries || []) {
+			const normalizedId = String(entry?.id || "").trim();
+			const dateKey = formatDueDateKeyFromTimestamp(entry?.nextRepDate);
+			if (!normalizedId || !dateKey) {
+				continue;
+			}
+			const list = byDate[dateKey] || [];
+			if (!list.includes(normalizedId)) {
+				list.push(normalizedId);
+			}
+			byDate[dateKey] = list;
+			byPointId[normalizedId] = dateKey;
+		}
+		this.memoryStore = {
+			version: DUE_DATE_INDEX_VERSION,
+			updatedAt: new Date().toISOString(),
+			byDate,
+			byPointId,
+		};
+		this.overdueIdsCache = null;
+	}
+
+	/**
+	 * 用已 warm 的 schedule 源在内存重建 due 倒排并落盘（不触发 getScheduleSources）。
+	 * 供后台 verify：schedule 命中而 due 磁盘缺失/过期时补齐。
 	 */
 	async rebuildFromWarmScheduleSources(
 		sources: DueDateIndexSourceSlice,
 	): Promise<void> {
-		this.applySourcesToMemoryStore(sources);
+		this.applyWarmScheduleSourcesToMemory(sources);
 		this.pendingWrite = true;
 		await this.flushPendingWrites();
 		logger.info(
 			"[IRDueDateIndexService] rebuilt due-date index from warm schedule sources",
+			{
+				dateCount: Object.keys(this.memoryStore?.byDate || {}).length,
+				pointCount: Object.keys(this.memoryStore?.byPointId || {}).length,
+			},
+		);
+	}
+
+	async rebuildFromWarmLeanEntries(
+		entries: IRScheduleLeanEntry[],
+	): Promise<void> {
+		this.applyWarmLeanEntriesToMemory(entries);
+		this.pendingWrite = true;
+		await this.flushPendingWrites();
+		logger.info(
+			"[IRDueDateIndexService] rebuilt due-date index from lean schedule entries",
 			{
 				dateCount: Object.keys(this.memoryStore?.byDate || {}).length,
 				pointCount: Object.keys(this.memoryStore?.byPointId || {}).length,
@@ -167,6 +213,20 @@ export class IRDueDateIndexService {
 
 		const store = await this.ensureStore();
 		const ids = new Set(dueToday);
+		for (const overdueId of this.getOverduePointIds(store, todayKey)) {
+			ids.add(overdueId);
+		}
+		return Array.from(ids);
+	}
+
+	private getOverduePointIds(
+		store: IRDueDateIndexStore,
+		todayKey: string,
+	): string[] {
+		if (this.overdueIdsCache?.todayKey === todayKey) {
+			return this.overdueIdsCache.ids;
+		}
+		const ids: string[] = [];
 		for (const [pastKey, list] of Object.entries(store.byDate || {})) {
 			if (!pastKey || pastKey >= todayKey) {
 				continue;
@@ -174,11 +234,13 @@ export class IRDueDateIndexService {
 			for (const id of list || []) {
 				const normalizedId = String(id || "").trim();
 				if (normalizedId) {
-					ids.add(normalizedId);
+					ids.push(normalizedId);
 				}
 			}
 		}
-		return Array.from(ids);
+		const uniqueIds = Array.from(new Set(ids));
+		this.overdueIdsCache = { todayKey, ids: uniqueIds };
+		return uniqueIds;
 	}
 
 	private getLocalTodayDateKey(): string {
@@ -229,6 +291,7 @@ export class IRDueDateIndexService {
 		}
 
 		store.updatedAt = new Date().toISOString();
+		this.overdueIdsCache = null;
 		this.scheduleDebouncedWrite();
 	}
 
@@ -282,6 +345,7 @@ export class IRDueDateIndexService {
 			byDate,
 			byPointId,
 		};
+		this.overdueIdsCache = null;
 	}
 
 	async flushPendingWrites(): Promise<void> {
@@ -374,11 +438,13 @@ export class IRDueDateIndexService {
 		const disk = await this.readDiskStore();
 		if (disk) {
 			this.memoryStore = disk;
+			this.overdueIdsCache = null;
 			return disk;
 		}
 		// 禁止在 getPointIds 热路径触发 getScheduleSources 全量重建。
-		// 空壳由 preload rebuildFromWarmScheduleSources / 显式 rebuildFromScheduleIndex 补齐。
+		// 空壳由壳路径 applyWarmScheduleSourcesToMemory / 后台 verify 落盘补齐。
 		this.memoryStore = createEmptyDueDateIndexStore();
+		this.overdueIdsCache = null;
 		return this.memoryStore;
 	}
 }

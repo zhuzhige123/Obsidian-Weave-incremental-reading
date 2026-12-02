@@ -25,7 +25,10 @@ import {
 	registerEpubHost,
 	unregisterEpubHost,
 } from "./services/epub-integration/epub-host";
-import { getSharedMarkdownBlockFocusModeService } from "./services/ui/MarkdownBlockFocusModeService";
+import {
+	getSharedMarkdownBlockFocusModeService,
+	markdownBlockFocusEditorExtension,
+} from "./services/ui/MarkdownBlockFocusModeService";
 import { createAnchorManager } from "./services/incremental-reading/AnchorManager";
 import {
 	type ExistingChunkLike,
@@ -42,6 +45,7 @@ import { cleanupFolderSubscriptionNonMarkdownAutoSubscribedEntries } from "./ser
 import { getSharedIRHostCriticalWorkGuard } from "./services/incremental-reading/IRHostCriticalWorkGuard";
 import { getSharedIRSourcePathRenameService } from "./services/incremental-reading/IRSourcePathRenameService";
 import { migrateIRDataRootIfNeeded } from "./services/incremental-reading/IRDataRootMigration";
+import { listIrImportantScheduleDaySummaries } from "./services/incremental-reading/IRImportantScheduleExport";
 import {
 	type IREnsureExternalDocumentChunkScheduledOptions,
 	IRHostSharedService,
@@ -53,6 +57,7 @@ import {
 } from "./services/incremental-reading/IRLegacyStorageMigrationFacade";
 import { IROutcomeRecordingService } from "./services/incremental-reading/IROutcomeRecordingService";
 import { getSharedIRPointStorageService } from "./services/incremental-reading/IRPointStorageService";
+import { IRDeckDataManagementService } from "./services/incremental-reading/IRDeckDataManagementService";
 import { IRPointStorageService } from "./services/incremental-reading/IRPointStorageService";
 import {
 	IRPointTagService,
@@ -90,6 +95,8 @@ import {
 import { deriveWebPageTitleFromUrl } from "./services/incremental-reading/ir-web-reading-point";
 import type { ParagraphWorkbenchOpenInput } from "./services/incremental-reading/paragraph-workbench/types";
 import { labelParagraphWorkbenchSurface } from "./services/incremental-reading/paragraph-workbench/paragraph-workbench-maturity";
+import { IRParagraphWorkbenchModalHost } from "./components/incremental-reading/paragraph-workbench/IRParagraphWorkbenchModalHost";
+import { registerFileExplorerParagraphWorkbenchMenu } from "./services/incremental-reading/paragraph-workbench/file-explorer-paragraph-workbench-menu";
 import { getActiveWebViewerPageContext } from "./services/obsidian/web-viewer-context";
 import { registerIRPremiumFeaturePreviewHost } from "./services/premium/IRPremiumFeaturePreviewHost";
 import {
@@ -105,6 +112,8 @@ import {
 	installWeaveSettingsLayoutObserver,
 } from "./utils/weave-settings-layout-classes";
 import "./styles/global.css";
+import "./styles/ir-premium-feature-popover.css";
+import "./styles/ir-sponsor-nickname-prompt.css";
 import type { CanvasMenuNode } from "./types/canvas-menu-node";
 import {
 	readCanvasNodeData,
@@ -126,6 +135,7 @@ import type {
 import {
 	type PluginUiLanguagePreference,
 	applyPluginUiLanguagePreference,
+	ensureI18nLocalesForLanguage,
 	i18n,
 	initI18n,
 	normalizePluginUiLanguagePreference,
@@ -135,6 +145,7 @@ import {
 	basenameWithoutExtension,
 	isIRDeckFilePath,
 } from "./utils/ir-internal-data-path";
+import { isSyncConflictFileName } from "./utils/sync-conflict-files";
 import {
 	LICENSED_PRODUCTS,
 	getLegacyPrimaryLicense,
@@ -142,12 +153,14 @@ import {
 	resolveEffectiveLicenseState,
 } from "./utils/license-state";
 import { registerLicenseSyncBridge } from "./utils/license-sync-bridge";
+import { registerLicenseNetworkRestore } from "./utils/license-network-restore";
 import { licenseManager } from "./utils/licenseManager";
 import { logger } from "./utils/logger";
-import { safeOpenSettings } from "./utils/obsidian-api-safe";
+import { safeOpenSettings, createSafeNotice } from "./utils/obsidian-api-safe";
 import { showObsidianConfirm } from "./utils/obsidian-confirm";
 import { findCollaboratorEpubHost } from "./utils/obsidian-plugin-registry";
 import { getInheritedLicensesFromLegacyWeave } from "./utils/plugin-access";
+import { reconcilePluginLicenses } from "./utils/plugin-license";
 import { registerExtensionsSafely } from "./utils/register-extensions-safely";
 import { markServiceReady } from "./utils/service-ready-event";
 import { revealLeaf } from "./utils/workspace-navigation";
@@ -156,10 +169,6 @@ import { createContentWithMetadata } from "./utils/yaml-utils";
 import { IRCalendarView, VIEW_TYPE_IR_CALENDAR } from "./views/IRCalendarView";
 import { IRDeckView, VIEW_TYPE_IRDECK } from "./views/IRDeckView";
 import { IRFocusView, VIEW_TYPE_IR_FOCUS } from "./views/IRFocusView";
-import {
-	IRParagraphWorkbenchView,
-	VIEW_TYPE_IR_PARAGRAPH_WORKBENCH,
-} from "./views/IRParagraphWorkbenchView";
 
 type StandaloneIRSettings = {
 	weaveParentFolder: string;
@@ -243,9 +252,10 @@ export default class StandaloneIncrementalReadingPlugin
 	private addReadingTargetModalInstance: {
 		close: () => void;
 	} | null = null;
+	private paragraphWorkbenchModalInstance: IRParagraphWorkbenchModalHost | null =
+		null;
 
 	async onload(): Promise<void> {
-		initI18n();
 		this.registerEvent(
 			this.app.workspace.on("layout-change", () => {
 				try {
@@ -264,21 +274,21 @@ export default class StandaloneIncrementalReadingPlugin
 		});
 
 		await this.loadSettings();
+		// 仅加载当前语言 + 回退链；勿在启动路径静态拉全量 resources
+		await initI18n(this.settings.uiLanguage);
+		this.exposeWeaveHostApi();
+		this.registerEditorExtension(markdownBlockFocusEditorExtension);
 		getSharedMarkdownBlockFocusModeService(this.app).initializeFromSettings();
 		await migrateIRDataRootIfNeeded(this);
-		applyPluginUiLanguagePreference(this.settings.uiLanguage);
 		licenseManager.initializeCloud(this.app);
 		this.dataStorage = {};
 		markServiceReady("dataStorage");
 		getSharedIRHostCriticalWorkGuard(this.app).register(this);
 
 		registerEpubHost(this.app, this);
-		PremiumFeatureGuard.getInstance().primeLicenseState({
-			product: this.getLicensedProductId(),
-			localLicenses: this.getLocalLicenses(),
-			inheritedLicenses: this.getInheritedLicenses(),
-		});
-		void PremiumFeatureGuard.getInstance().initializeForProduct({
+		// Trust local/inherited records immediately so advanced features work before
+		// layout-ready cloud reconcile; refreshPremiumState may revoke.
+		PremiumFeatureGuard.getInstance().applyResolvedLicenses({
 			product: this.getLicensedProductId(),
 			localLicenses: this.getLocalLicenses(),
 			inheritedLicenses: this.getInheritedLicenses(),
@@ -291,6 +301,7 @@ export default class StandaloneIncrementalReadingPlugin
 				this.openIRPremiumSettings();
 			});
 		registerLicenseSyncBridge(this, this);
+		registerLicenseNetworkRestore(this, this);
 		this.addSettingTab(new StandaloneIRSettingsTab(this.app, this));
 		this.unregisterWeaveSettingsLayoutObserver =
 			installWeaveSettingsLayoutObserver(activeDocument.body);
@@ -301,6 +312,7 @@ export default class StandaloneIncrementalReadingPlugin
 		this.registerIRSourcePathRenameWatchers();
 		this.registerCanvasNodeContextMenu();
 		this.registerEditorSelectionAddToIRMenu();
+		this.registerEvent(registerFileExplorerParagraphWorkbenchMenu(this));
 		void import(
 			"./services/incremental-reading/register-web-viewer-pane-menu"
 		).then(({ registerWebViewerPaneMenuPatch }) => {
@@ -355,6 +367,14 @@ export default class StandaloneIncrementalReadingPlugin
 				i18n.t("irCommands.openParagraphWorkbench"),
 			),
 			callback: () => {
+				if (
+					!this.ensurePremiumFeatureAccess(
+						PREMIUM_FEATURES.PARAGRAPH_WORKBENCH,
+						i18n.t("irCommands.premiumBlockedMessage"),
+					)
+				) {
+					return;
+				}
 				const activeFile = this.app.workspace.getActiveFile();
 				if (!(activeFile instanceof TFile)) {
 					new Notice(i18n.t("irNotices.openSupportedFileFirst"));
@@ -410,6 +430,27 @@ export default class StandaloneIncrementalReadingPlugin
 		void getSharedIRProjectionRuntime(this.app).preloadColdStartCaches();
 		void getSharedIRRefreshScheduler(this.app).scheduleBootstrap();
 		this.deferredStartupPromise = this.runDeferredStartupTasks();
+		// Local seed only — cloud validation waits for workspace layout so Obsidian splash is not blocked.
+		this.app.workspace.onLayoutReady(() => {
+			void this.refreshPremiumState()
+				.catch((error) => {
+					logger.warn("[Standalone IR] Deferred license validation failed:", error);
+				})
+				.finally(() => {
+					window.setTimeout(() => {
+						void import("./modals/SponsorNicknamePromptModal")
+							.then(({ maybeShowSponsorNicknamePrompt }) =>
+								maybeShowSponsorNicknamePrompt(this),
+							)
+							.catch((error) => {
+								logger.warn(
+									"[Standalone IR] Sponsor nickname prompt failed:",
+									error,
+								);
+							});
+					}, 600);
+				});
+		});
 	}
 
 	private async ensureDeferredStartupComplete(): Promise<void> {
@@ -466,6 +507,8 @@ export default class StandaloneIncrementalReadingPlugin
 			this.incrementalReadingFolderSubscriptionResyncTimer = null;
 		}
 		this.pendingFolderSubscriptionResyncPaths.clear();
+		this.paragraphWorkbenchModalInstance?.close();
+		this.paragraphWorkbenchModalInstance = null;
 		unregisterEpubHost(this.app);
 		clearActiveWeaveParentFolder();
 		getSharedMarkdownBlockFocusModeService(this.app).destroy();
@@ -484,10 +527,6 @@ export default class StandaloneIncrementalReadingPlugin
 		this.registerView(
 			VIEW_TYPE_IR_FOCUS,
 			(leaf) => new IRFocusView(leaf, this),
-		);
-		this.registerView(
-			VIEW_TYPE_IR_PARAGRAPH_WORKBENCH,
-			(leaf) => new IRParagraphWorkbenchView(leaf, this),
 		);
 		registerExtensionsSafely(
 			this,
@@ -541,12 +580,42 @@ export default class StandaloneIncrementalReadingPlugin
 		}, 100);
 	}
 
+	private exposeWeaveHostApi(): void {
+		const host = this as unknown as Record<string, unknown>;
+		host["openDataManagementModal"] = (this.openDataManagementModal as (...args: unknown[]) => unknown).bind(this);
+		host["listImportantScheduleDaySummaries"] = (
+			this.listImportantScheduleDaySummaries as (...args: unknown[]) => unknown
+		).bind(this);
+		host["activateIRCalendarView"] = (this.activateIRCalendarView as (...args: unknown[]) => unknown).bind(
+			this,
+		);
+	}
+
 	/** Weave 宿主可通过 `app.plugins.getPlugin("weave-incremental-reading")` 调用 */
 	async openDataManagementModal(): Promise<void> {
 		await this.ensureIRUserWorkspaceReady();
 		new IRDataManagementModalObsidian(this.app, {
 			plugin: this,
 		}).open();
+	}
+
+	/**
+	 * Weave「重要日程」只读汇总：按日阅读点负荷（总数 / 高优先 / 逾期）。
+	 */
+	async listImportantScheduleDaySummaries(options?: {
+		fromMs?: number;
+		toMs?: number;
+		todayKey?: string;
+	}): Promise<
+		Array<{
+			dateKey: string;
+			totalCount: number;
+			highPriorityCount: number;
+			overdueCount: number;
+		}>
+	> {
+		await this.ensureIRUserWorkspaceReady();
+		return listIrImportantScheduleDaySummaries(this.app, options);
 	}
 
 	async inspectLegacyStorageMigration(): Promise<IRLegacyStorageMigrationSummary> {
@@ -557,12 +626,43 @@ export default class StandaloneIncrementalReadingPlugin
 		return new IRLegacyStorageMigrationFacade(this.app).execute();
 	}
 
-	async refreshPremiumState(): Promise<void> {
-		await PremiumFeatureGuard.getInstance().updateLicenseState({
-			product: this.getLicensedProductId(),
-			localLicenses: this.getLocalLicenses(),
-			inheritedLicenses: this.getInheritedLicenses(),
+	async refreshPremiumState(options?: { forceCloudValidation?: boolean }): Promise<void> {
+		const previousLicenseSnapshot = JSON.stringify(this.settings.licenseState);
+		const result = await reconcilePluginLicenses(this, {
+			persist: false,
+			notifyUi: true,
+			forceCloudValidation: options?.forceCloudValidation === true,
 		});
+		if (JSON.stringify(this.settings.licenseState) !== previousLicenseSnapshot) {
+			this.syncLicenseSettings();
+			await this.saveData(this.settings);
+		}
+		if (result.didRevoke && result.firstError) {
+			logger.warn("许可证验证失败:", result.firstError);
+			this.showLicenseExpiredNotice(result.firstError);
+		}
+	}
+
+	/**
+	 * 显示许可证失效通知（云端业务失败导致本地吊销时）
+	 */
+	private showLicenseExpiredNotice(message: string): void {
+		const reason =
+			String(message || "").trim() ||
+			i18n.t("about.license.notices.validationFailedShort");
+		const noticeText = i18n.t("about.license.notices.expiredNotice", { reason });
+		const notice = createSafeNotice(
+			`${noticeText} ${i18n.t("about.license.notices.openSettingsAction")}`,
+			0,
+		);
+
+		window.setTimeout(() => {
+			try {
+				notice.hide();
+			} catch {
+				/* ignore */
+			}
+		}, 12_000);
 	}
 
 	private syncLicenseSettings(): boolean {
@@ -609,7 +709,8 @@ export default class StandaloneIncrementalReadingPlugin
 
 	async saveSettings(): Promise<void> {
 		this.settings = this.normalizeSettings(this.settings);
-		applyPluginUiLanguagePreference(this.settings.uiLanguage);
+		const language = applyPluginUiLanguagePreference(this.settings.uiLanguage);
+		await ensureI18nLocalesForLanguage(language);
 		this.syncLicenseSettings();
 		this.irCalendarSidebarSettingsCache =
 			this.normalizeIRCalendarSidebarSettings(
@@ -620,7 +721,12 @@ export default class StandaloneIncrementalReadingPlugin
 		);
 		setActiveWeaveParentFolder(this.settings.weaveParentFolder);
 		await this.saveData(this.settings);
-		await this.refreshPremiumState();
+		// Local state already authoritative here; cloud reconcile is refreshPremiumState / startup only.
+		PremiumFeatureGuard.getInstance().applyResolvedLicenses({
+			product: this.getLicensedProductId(),
+			localLicenses: this.getLocalLicenses(),
+			inheritedLicenses: this.getInheritedLicenses(),
+		});
 	}
 
 	getEditorModalSizeState(): {
@@ -655,9 +761,6 @@ export default class StandaloneIncrementalReadingPlugin
 		this.settings = this.normalizeSettings(this.settings);
 		const settings = this.settings.incrementalReading;
 		const guard = PremiumFeatureGuard.getInstance();
-		const hasStrategy = guard.canUseFeature(
-			PREMIUM_FEATURES.SCHEDULING_STRATEGY_SETTINGS,
-		);
 		const hasInterleave = guard.canUseFeature(
 			PREMIUM_FEATURES.INTERLEAVE_LEARNING_SETTINGS,
 		);
@@ -669,7 +772,8 @@ export default class StandaloneIncrementalReadingPlugin
 
 		return {
 			...settings,
-			scheduleStrategy: hasStrategy ? settings.scheduleStrategy : "processing",
+			// Dual strategy presets removed; always universal default (migrate on read).
+			scheduleStrategy: "processing",
 			interleaveMode: hasInterleave ? settings.interleaveMode : false,
 			enableTagGroupPrior: hasTagGroups ? settings.enableTagGroupPrior : false,
 			folderSubscription: hasFolderSubscription
@@ -701,6 +805,15 @@ export default class StandaloneIncrementalReadingPlugin
 				trigger: "settings",
 			});
 		}
+		// 预算/策略/交错等进入 Kernel 计划；异步重算，不阻塞设置保存。
+		void recomputeAndBroadcastIRData(this.app, "settings_changed", {
+			leanSchedule: true,
+		}).catch((error) => {
+			logger.warn(
+				"[StandaloneIR] settings_changed schedule recompute failed",
+				error,
+			);
+		});
 		return this.settings.incrementalReading;
 	}
 
@@ -1073,9 +1186,6 @@ export default class StandaloneIncrementalReadingPlugin
 			showMaterialTimers: canUseTimer
 				? this.irCalendarSidebarSettingsCache.showMaterialTimers
 				: false,
-			backgroundWall: {
-				...this.irCalendarSidebarSettingsCache.backgroundWall,
-			},
 		};
 	}
 
@@ -1086,10 +1196,6 @@ export default class StandaloneIncrementalReadingPlugin
 		const next = this.normalizeIRCalendarSidebarSettings({
 			...current,
 			...settings,
-			backgroundWall: {
-				...(current.backgroundWall ?? {}),
-				...(settings.backgroundWall ?? {}),
-			},
 		});
 		this.irCalendarSidebarSettingsCache = next;
 		this.settings.incrementalReading.calendarSidebar = next;
@@ -1141,32 +1247,36 @@ export default class StandaloneIncrementalReadingPlugin
 
 	async openParagraphReadingWorkbench(
 		input: ParagraphWorkbenchOpenInput,
-		options: { preferredLeaf?: WorkspaceLeaf } = {},
 	): Promise<void> {
+		if (
+			!this.ensurePremiumFeatureAccess(
+				PREMIUM_FEATURES.PARAGRAPH_WORKBENCH,
+				i18n.t("irCommands.premiumBlockedMessage"),
+			)
+		) {
+			return;
+		}
+
 		const sourcePath = normalizePath(String(input.sourcePath || "").trim());
 		if (!sourcePath) {
 			throw new Error("paragraph-workbench-source-empty");
 		}
 
-		const { workspace } = this.app;
-		const leaf =
-			workspace.getLeavesOfType(VIEW_TYPE_IR_PARAGRAPH_WORKBENCH)[0] ||
-			options.preferredLeaf ||
-			workspace.getLeaf("tab");
-		if (!leaf) {
-			throw new Error("paragraph-workbench-leaf-unavailable");
-		}
-
-		await leaf.setViewState({
-			type: VIEW_TYPE_IR_PARAGRAPH_WORKBENCH,
-			active: true,
-			state: {
+		this.paragraphWorkbenchModalInstance?.close();
+		const modal = new IRParagraphWorkbenchModalHost({
+			plugin: this,
+			initialInput: {
 				...input,
 				sourcePath,
 			},
+			onClose: () => {
+				if (this.paragraphWorkbenchModalInstance === modal) {
+					this.paragraphWorkbenchModalInstance = null;
+				}
+			},
 		});
-
-		revealLeaf(this.app, leaf);
+		this.paragraphWorkbenchModalInstance = modal;
+		modal.open();
 	}
 
 	async openIRDeckCalendar(
@@ -1794,6 +1904,32 @@ export default class StandaloneIncrementalReadingPlugin
 		removedPaths?: string[];
 	}): Promise<void> {
 		try {
+			const conflictCandidates = (options.changedPaths || []).filter((path) => {
+				const fileName = String(path || "").split("/").pop() || "";
+				return isSyncConflictFileName(fileName);
+			});
+			if (conflictCandidates.length > 0 || options.trigger === "startup") {
+				try {
+					const recovery = await new IRDeckDataManagementService(
+						this.app,
+					).recoverCloudSyncConflictCopies(
+						conflictCandidates.length > 0 ? conflictCandidates : undefined,
+					);
+					if (recovery.success > 0) {
+						logger.info("[Standalone IR] 已自动合并 .irdeck 云同步冲突副本", {
+							success: recovery.success,
+							failed: recovery.failed,
+							mergedPaths: recovery.mergedPaths.slice(0, 5),
+						});
+					}
+				} catch (error) {
+					logger.warn(
+						"[Standalone IR] 自动合并 .irdeck 云同步冲突副本失败:",
+						error,
+					);
+				}
+			}
+
 			const pointStorage = new IRPointStorageService(this.app);
 			const result =
 				options.trigger === "vault_change" &&

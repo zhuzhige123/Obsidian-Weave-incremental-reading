@@ -88,11 +88,11 @@ describe("IRScheduleRecomputeCoordinator", () => {
 		vi.useRealTimers();
 	});
 
-	it("merges multiple complete_block requests into one recompute", async () => {
+	it("merges multiple schedule_menu requests into one recompute", async () => {
 		const app = {} as any;
 		const first = scheduleDebouncedRecomputeAndBroadcastIRData(
 			app,
-			"complete_block",
+			"schedule_menu",
 			{
 				deckIds: ["deck-1"],
 				priorityDateKeys: ["2026-06-18"],
@@ -101,7 +101,7 @@ describe("IRScheduleRecomputeCoordinator", () => {
 		);
 		const second = scheduleDebouncedRecomputeAndBroadcastIRData(
 			app,
-			"complete_block",
+			"schedule_menu",
 			{
 				deckIds: ["deck-1"],
 				priorityDateKeys: ["2026-06-19"],
@@ -114,7 +114,7 @@ describe("IRScheduleRecomputeCoordinator", () => {
 		const [firstDetail, secondDetail] = await Promise.all([first, second]);
 		expect(recomputeScheduleForDeckMock).toHaveBeenCalledTimes(1);
 		expect(recomputeScheduleForDeckMock).toHaveBeenCalledWith(
-			"complete_block",
+			"schedule_menu",
 			expect.objectContaining({
 				deckIds: ["deck-1"],
 				priorityDateKeys: expect.arrayContaining(["2026-06-18", "2026-06-19"]),
@@ -135,5 +135,53 @@ describe("IRScheduleRecomputeCoordinator", () => {
 			},
 		);
 		expect(recomputeScheduleForDeckMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("flushes requests that arrive while a prior flush is in flight", async () => {
+		const app = {} as any;
+		let releaseFirst!: () => void;
+		recomputeScheduleForDeckMock.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					releaseFirst = () =>
+						resolve({
+							generatedAt: 1,
+							deckIds: ["deck-1"],
+							days: [],
+							itemsByDate: new Map(),
+						});
+				}),
+		);
+		recomputeScheduleForDeckMock.mockResolvedValueOnce({
+			generatedAt: 2,
+			deckIds: ["deck-1"],
+			days: [],
+			itemsByDate: new Map(),
+		});
+
+		const first = scheduleDebouncedRecomputeAndBroadcastIRData(
+			app,
+			"schedule_menu",
+			{ deckIds: ["deck-1"], priorityDateKeys: ["2026-06-18"] },
+		);
+		await vi.advanceTimersByTimeAsync(750);
+
+		const second = scheduleDebouncedRecomputeAndBroadcastIRData(
+			app,
+			"postpone_block",
+			{ deckIds: ["deck-1"], priorityDateKeys: ["2026-06-20"] },
+		);
+
+		releaseFirst();
+		const [firstDetail, secondDetail] = await Promise.all([first, second]);
+		expect(recomputeScheduleForDeckMock).toHaveBeenCalledTimes(2);
+		expect(firstDetail.generatedAt).toBe(1);
+		expect(secondDetail.generatedAt).toBe(2);
+		expect(recomputeScheduleForDeckMock).toHaveBeenLastCalledWith(
+			"postpone_block",
+			expect.objectContaining({
+				priorityDateKeys: expect.arrayContaining(["2026-06-20"]),
+			}),
+		);
 	});
 });

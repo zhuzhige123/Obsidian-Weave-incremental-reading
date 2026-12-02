@@ -70,6 +70,17 @@ describe("shouldShowSelectedDateMaterialsPending", () => {
 			}),
 		).toBe(true);
 	});
+
+	it("does not prepare when topic-scoped expectation is zero and not reconciling", () => {
+		expect(
+			shouldShowSelectedDateMaterialsPending({
+				...base,
+				expectedMaterialSignal: 0,
+				reconcilePending: false,
+				isColdStartBlocking: false,
+			}),
+		).toBe(false);
+	});
 });
 
 describe("resolveActiveDayReadingListEmptyKind", () => {
@@ -97,6 +108,16 @@ describe("resolveActiveDayReadingListEmptyKind", () => {
 				isToday: true,
 			}),
 		).toBe("completed_hidden");
+	});
+
+	it("returns archived_hidden when only archived rows are filtered out", () => {
+		expect(
+			resolveActiveDayReadingListEmptyKind({
+				...base,
+				unfilteredCount: 2,
+				hideArchived: true,
+			}),
+		).toBe("archived_hidden");
 	});
 
 	it("defers to tag-filter empty handling when tag filter excludes all", () => {

@@ -54,12 +54,11 @@
       setting.setDesc(desc);
     }
     setting.addSlider((slider) => {
-      slider
-        .setLimits(min, max, step)
-        .setValue(current)
-        .setDynamicTooltip()
-        .setDisabled(disabled)
-        .onChange(onChange);
+      slider.setLimits(min, max, step).setValue(current).setDisabled(disabled).onChange(onChange);
+      // Avoid Obsidian's raw numeric label when we already render a unit-aware value.
+      if (!formatValue) {
+        slider.setDynamicTooltip();
+      }
     });
     if (formatValue) {
       setting.controlEl.createSpan({
@@ -103,6 +102,12 @@
     color: var(--text-muted);
     font-size: var(--font-ui-smaller);
     font-variant-numeric: tabular-nums;
+  }
+
+  /* Hide Obsidian's inline raw value when we render a unit-aware label. */
+  .ir-obsidian-setting-slider-host :global(.setting-item-control > span:not(.ir-obsidian-setting-slider-value)),
+  .ir-obsidian-setting-slider-host :global(.setting-item-control > .tooltip) {
+    display: none;
   }
 
   .ir-obsidian-setting-slider-host.is-disabled {

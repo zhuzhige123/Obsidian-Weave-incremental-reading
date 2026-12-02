@@ -103,7 +103,13 @@
     }
 
     suggest?.close();
-    const nextSuggest = new FolderSuggest(app, inputEl);
+    const nextSuggest = new FolderSuggest(app, inputEl, (folder) => {
+      const nextPath = folder.path;
+      draft = nextPath;
+      syncSearchComponentValue(nextPath);
+      onInput?.(nextPath);
+      void onCommit(nextPath);
+    });
     suggest = nextSuggest;
 
     return () => {

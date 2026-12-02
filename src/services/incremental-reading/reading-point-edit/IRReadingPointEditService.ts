@@ -412,7 +412,8 @@ export class IRReadingPointEditService {
 		});
 
 		if (migration.changed) {
-			this.storage.invalidateScheduleRuntimeCaches();
+			// recompute 会重建投影；此处避免先整表抹日索引。
+			this.storage.invalidateScheduleRuntimeCaches({ scope: "content" });
 			await recomputeAndBroadcastIRData(this.app, "metadata_changed");
 		}
 
@@ -652,7 +653,7 @@ export class IRReadingPointEditService {
 		}
 
 		if (changed) {
-			this.storage.invalidateScheduleRuntimeCaches();
+			this.storage.invalidateScheduleRuntimeCaches({ scope: "content" });
 			if (linkChanged && input.preserveScheduleOnLinkChange) {
 				broadcastIRDataUpdated(this.app, {
 					reason: "metadata_changed",
@@ -1039,8 +1040,10 @@ export class IRReadingPointEditService {
 				: {}),
 		};
 
-		await this.storage.saveChunkData(chunk);
-		await this.pointStorage.syncChunkPoint(chunk, { preserveExisting: true });
+		// saveChunkData 已 syncChunkPoint；随后 syncLegacyPoint 补编辑态元数据。
+		await this.storage.saveChunkData(chunk, {
+			skipScheduleCacheInvalidate: true,
+		});
 		await this.pointStorage.syncLegacyPoint(
 			{
 				id: chunk.chunkId,
@@ -1139,7 +1142,9 @@ export class IRReadingPointEditService {
 				input.parsedTarget.blockId;
 		}
 
-		await this.storage.saveBlock(block);
+		await this.storage.saveBlock(block, {
+			skipScheduleCacheInvalidate: true,
+		});
 
 		const snapshot = await this.pointStorage.getPointSnapshotById(block.id);
 		const metadata = this.buildMetadataPatch(

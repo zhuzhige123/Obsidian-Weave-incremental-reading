@@ -76,7 +76,8 @@ export class IROutcomeRecordingService {
 				count: normalized.count,
 			});
 			try {
-				this.storage.invalidateScheduleRuntimeCaches();
+				// 统计字段变更不需抹日索引盘 / 强制 bootstrap。
+				this.storage.invalidateScheduleRuntimeCaches({ scope: "content" });
 			} catch (error) {
 				logger.debug(
 					"[IROutcomeRecordingService] schedule cache invalidate skipped:",
@@ -155,7 +156,10 @@ export class IROutcomeRecordingService {
 				Number(chunk.stats.notesWritten || 0) + delta.notesWritten;
 			chunk.stats.lastInteraction = Date.now();
 			chunk.updatedAt = Date.now();
-			await this.storage.saveChunkData(chunk);
+			// 外层已用 content scope；此处禁止 saveChunkData 默认 full wipe。
+			await this.storage.saveChunkData(chunk, {
+				skipScheduleCacheInvalidate: true,
+			});
 		} catch (error) {
 			logger.debug(
 				"[IROutcomeRecordingService] compat stats dual-write skipped:",

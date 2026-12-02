@@ -7,7 +7,7 @@ import {
 export function formatCloudLicenseApiError(
 	response: RequestUrlResponse,
 	data: Record<string, unknown> | null,
-	fallbackVerb: "激活" | "验证" = "激活",
+	fallbackVerb: "激活" | "验证" | "赞助人资料" = "激活",
 ): string {
 	if (data) {
 		if (data.error_code === "EMAIL_ALREADY_BOUND") {

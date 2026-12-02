@@ -24,6 +24,7 @@
     onClearSearch: () => void;
     onClearTagFilter: () => void;
     onShowCompletedReadingPoints?: () => void;
+    onShowArchivedReadingPoints?: () => void;
   }
 
   let {
@@ -44,6 +45,7 @@
     onClearSearch,
     onClearTagFilter,
     onShowCompletedReadingPoints,
+    onShowArchivedReadingPoints,
   }: Props = $props();
 </script>
 
@@ -121,6 +123,21 @@
           onclick={onShowCompletedReadingPoints}
         >
           {t('irSidebar.calendar.showCompletedReadingPoints')}
+        </button>
+      {/if}
+    </div>
+  {:else if activeDayEmptyKind === 'archived_hidden'}
+    <div class="loading-state history-empty-state" role="status">
+      <ObsidianIcon name="archive" size={20} />
+      <span>{t('irSidebar.calendar.archivedHiddenEmpty')}</span>
+      <span class="history-empty-state__hint">{t('irSidebar.calendar.archivedHiddenEmptyHint')}</span>
+      {#if onShowArchivedReadingPoints}
+        <button
+          type="button"
+          class="clickable-icon clear-tag-filter-btn"
+          onclick={onShowArchivedReadingPoints}
+        >
+          {t('irSidebar.calendar.showArchivedReadingPoints')}
         </button>
       {/if}
     </div>

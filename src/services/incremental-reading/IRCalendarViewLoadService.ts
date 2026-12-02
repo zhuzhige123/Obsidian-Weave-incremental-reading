@@ -169,29 +169,14 @@ export async function loadIRCalendarView(
 		};
 	}
 
-	// 已有日索引/投影切片时立即返回，禁止同步 tier-0 / lean query 阻塞首屏。
-	// shell 仅校验 settings 指纹，与 shouldSkip（schedule 指纹）可能不一致；后者只影响后台 reconcile。
+	// 已有日索引/投影切片时立即返回，禁止同步 tier-0 / lean query / skip 对账阻塞首屏。
+	// shouldSkipBackgroundReconcile 留给侧栏后台 reconcile 决策，不得 await 在壳返回前。
 	if (projectionHydrate) {
-		const skipReconcile = await runtime.shouldSkipBackgroundReconcile({
-			deckIds,
-			priorityDateKeys,
-			forceRecompute: false,
-		});
 		logger.info("[IRCalendarViewLoad] shell_only from projection cache", {
 			durationMs: Date.now() - loadStartedAt,
 			source: projectionHydrate.source,
-			skipReconcile,
 			priorityDateKeys,
 		});
-		if (!skipReconcile) {
-			logger.debug(
-				"[IRCalendarViewLoad] projection shell served; deferring reconcile",
-				{
-					source: projectionHydrate.source,
-					priorityDateKeys,
-				},
-			);
-		}
 		return {
 			phase: "shell_only",
 			monthHeatmap,
@@ -201,22 +186,6 @@ export async function loadIRCalendarView(
 			fullQuery: null,
 			scheduleReconcile,
 		};
-	}
-
-	// 无 projection 时即使 skip=true 也不得宣称 shell_only（会导致空列表假完成）。
-	const skipReconcile = await runtime.shouldSkipBackgroundReconcile({
-		deckIds,
-		priorityDateKeys,
-		forceRecompute: false,
-	});
-	if (skipReconcile) {
-		logger.info(
-			"[IRCalendarViewLoad] skip gate true but no projection; continuing tier0/empty",
-			{
-				durationMs: Date.now() - loadStartedAt,
-				priorityDateKeys,
-			},
-		);
 	}
 
 	const tier0 = await awaitWithTimeout(

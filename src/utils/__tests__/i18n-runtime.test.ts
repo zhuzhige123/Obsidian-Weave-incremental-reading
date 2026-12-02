@@ -2,16 +2,22 @@ import { get } from "svelte/store";
 
 import {
 	applyPluginUiLanguagePreference,
+	flattenTranslationLeafKeys,
 	i18n,
+	preloadAllI18nLocalesForTests,
 	shouldFollowObsidianUiLanguage,
 	syncI18nWithObsidianLanguage,
 	trArray,
+	translationCatalog,
 } from "../i18n";
 import { flattenTranslationTree } from "../i18n/hydrate-locale";
 import { SUPPORTED_LANGUAGES } from "../i18n/locale-registry";
-import { flattenTranslationLeafKeys, translationCatalog } from "../i18n";
 
 describe("i18n runtime fallbacks", () => {
+	beforeAll(async () => {
+		await preloadAllI18nLocalesForTests();
+	});
+
 	beforeEach(() => {
 		window.localStorage.removeItem("language");
 		applyPluginUiLanguagePreference("en-US");

@@ -13,13 +13,9 @@ import {
 } from "@codemirror/view";
 import { CURRENT_PLUGIN_ID } from "../../config/plugin-runtime";
 import type { IncrementalReadingSettings } from "../../types/plugin-settings.d";
-import type { ParsedReadingTarget } from "../incremental-reading/reading-target/IRReadingTargetTypes";
 import {
-	extractFocusFragmentFromResumeLink,
 	type MarkdownBlockFocusRange,
-	type MarkdownBlockFocusTarget,
 	rangesEqual,
-	resolveMarkdownBlockFocusRange,
 	resolveSemanticBlockRangeAtLine,
 } from "./markdown-block-focus-range";
 
@@ -59,14 +55,32 @@ const focusRangeField = StateField.define<FocusRangeEffectValue>({
 		}),
 });
 
-type FocusInteractionHost = {
-	onFocusLine: (line: number) => void;
-};
+/**
+ * After a pointer-driven block focus, Live Preview often moves the cursor to an
+ * adjacent/empty line. Ignore that short selection bounce so the clicked block
+ * stays visible (Border-style: click → show that block).
+ */
+const ignoreSelectionFocusUntil = new WeakMap<EditorView, number>();
+const POINTER_FOCUS_LOCK_MS = 450;
 
-const focusHosts = new WeakMap<EditorView, FocusInteractionHost>();
+/** Non-media embed cards (callouts / annotation blocks). */
+const ANNOTATION_EMBED_SELECTOR =
+	".cm-embed-block:not(.media-embed):not(.image-embed):not(.video-embed)";
 
-/** Non-media embed cards (callouts / annotation blocks) that need active-class sync. */
-const ANNOTATION_EMBED_SELECTOR = ".cm-embed-block:not(.media-embed):not(.image-embed):not(.video-embed)";
+/** Module bridge: editor extension → active service (Obsidian registerEditorExtension). */
+let activeFocusService: MarkdownBlockFocusModeService | null = null;
+
+function isHtmlElement(el: Element): el is HTMLElement {
+	if (el instanceof HTMLElement) {
+		return true;
+	}
+	const maybe = el as Element & {
+		instanceOf?: (type: typeof HTMLElement) => boolean;
+	};
+	return (
+		typeof maybe.instanceOf === "function" && maybe.instanceOf(HTMLElement)
+	);
+}
 
 function isMediaEmbedElement(el: Element): boolean {
 	return Boolean(
@@ -97,23 +111,65 @@ function resolveLineFromDom(
 		const pos = view.posAtDOM(el, 0);
 		return view.state.doc.lineAt(pos).number - 1;
 	} catch {
-		const rect = el.getBoundingClientRect();
+		/* fall through */
+	}
+
+	const rect = el.getBoundingClientRect();
+	const samples = [
+		{ x: rect.left + Math.min(8, rect.width / 2), y: rect.top + 4 },
+		{
+			x: rect.left + Math.min(8, rect.width / 2),
+			y: rect.top + rect.height / 2,
+		},
+		{ x: rect.left + rect.width / 2, y: rect.top + 4 },
+	];
+	for (const sample of samples) {
 		try {
-			const pos = view.posAtCoords({
-				x: rect.left + Math.min(8, rect.width / 2),
-				y: rect.top + 4,
-			});
+			const pos = view.posAtCoords(sample);
 			if (pos != null) {
 				return view.state.doc.lineAt(pos).number - 1;
 			}
 		} catch {
-			/* ignore */
+			/* try next */
 		}
 	}
 	return null;
 }
 
-function syncAnnotationEmbedActiveClasses(
+function isDomInFocusRange(
+	view: EditorView,
+	el: HTMLElement,
+	range: MarkdownBlockFocusRange,
+): boolean {
+	const line = resolveLineFromDom(view, el);
+	if (line != null) {
+		return line >= range.fromLine && line <= range.toLine;
+	}
+
+	const activeLines = view.contentDOM.querySelectorAll(
+		`.cm-line.${WEAVE_MD_BLOCK_FOCUS_ACTIVE_CLASS}`,
+	);
+	if (!activeLines.length) {
+		return el.classList.contains(WEAVE_MD_BLOCK_FOCUS_ACTIVE_CLASS);
+	}
+	const embedRect = el.getBoundingClientRect();
+	for (const lineEl of Array.from(activeLines)) {
+		const lineRect = (lineEl as HTMLElement).getBoundingClientRect();
+		const overlaps =
+			embedRect.bottom >= lineRect.top - 2 &&
+			embedRect.top <= lineRect.bottom + 2;
+		if (overlaps) {
+			return true;
+		}
+	}
+	return el.classList.contains(WEAVE_MD_BLOCK_FOCUS_ACTIVE_CLASS);
+}
+
+/**
+ * Primary visibility path: toggle active class on visible DOM nodes.
+ * Decoration.line is secondary; Live Preview widgets often need DOM sync.
+ */
+function syncEditorFocusDomClasses(
 	view: EditorView,
 	range: MarkdownBlockFocusRange | null,
 ): void {
@@ -122,26 +178,40 @@ function syncAnnotationEmbedActiveClasses(
 		return;
 	}
 
-	for (const child of Array.from(
-		content.querySelectorAll(ANNOTATION_EMBED_SELECTOR),
-	)) {
-		if (!child.instanceOf(HTMLElement)) {
+	for (const child of Array.from(content.children)) {
+		if (!isHtmlElement(child)) {
 			continue;
 		}
-		// Only direct (or block-level) embed cards under cm-content.
-		if (child.parentElement !== content) {
+		const el = child;
+		if (el.classList.contains("cm-line")) {
+			if (!range) {
+				el.classList.remove(WEAVE_MD_BLOCK_FOCUS_ACTIVE_CLASS);
+				continue;
+			}
+			const line = resolveLineFromDom(view, el);
+			const inRange =
+				line != null && line >= range.fromLine && line <= range.toLine;
+			el.classList.toggle(WEAVE_MD_BLOCK_FOCUS_ACTIVE_CLASS, inRange);
 			continue;
 		}
 
-		if (!range) {
-			child.classList.remove(WEAVE_MD_BLOCK_FOCUS_ACTIVE_CLASS);
-			continue;
+		if (
+			el.matches(ANNOTATION_EMBED_SELECTOR) ||
+			el.classList.contains("cm-embed-block")
+		) {
+			if (isMediaEmbedElement(el)) {
+				el.classList.remove(WEAVE_MD_BLOCK_FOCUS_ACTIVE_CLASS);
+				continue;
+			}
+			if (!range) {
+				el.classList.remove(WEAVE_MD_BLOCK_FOCUS_ACTIVE_CLASS);
+				continue;
+			}
+			el.classList.toggle(
+				WEAVE_MD_BLOCK_FOCUS_ACTIVE_CLASS,
+				isDomInFocusRange(view, el, range),
+			);
 		}
-
-		const line = resolveLineFromDom(view, child);
-		const inRange =
-			line != null && line >= range.fromLine && line <= range.toLine;
-		child.classList.toggle(WEAVE_MD_BLOCK_FOCUS_ACTIVE_CLASS, inRange);
 	}
 }
 
@@ -166,63 +236,92 @@ const focusEmbedSyncPlugin = ViewPlugin.fromClass(
 		}
 
 		sync(): void {
+			if (!activeFocusService?.isActive()) {
+				return;
+			}
 			const range = this.view.state.field(focusRangeField, false) ?? null;
-			syncAnnotationEmbedActiveClasses(this.view, range);
+			syncEditorFocusDomClasses(this.view, range);
 		}
 	},
 );
 
-const focusInteractionExtension = [
+function lockPointerFocus(view: EditorView): void {
+	ignoreSelectionFocusUntil.set(view, Date.now() + POINTER_FOCUS_LOCK_MS);
+}
+
+function resolveFocusLineFromPointerEvent(
+	view: EditorView,
+	event: MouseEvent,
+): number | null {
+	const target = event.target;
+	if (target instanceof Element) {
+		if (isMediaEmbedElement(target)) {
+			return null;
+		}
+		const annotation = target.closest(
+			ANNOTATION_EMBED_SELECTOR,
+		) as HTMLElement | null;
+		if (annotation) {
+			const line = resolveLineFromDom(view, annotation);
+			if (line != null) {
+				return line;
+			}
+		}
+	}
+
+	try {
+		const pos = view.posAtCoords({
+			x: event.clientX,
+			y: event.clientY,
+		});
+		if (pos != null) {
+			return view.state.doc.lineAt(pos).number - 1;
+		}
+	} catch {
+		/* ignore */
+	}
+	return null;
+}
+
+/**
+ * Registered once via Plugin.registerEditorExtension — do not use appendConfig.
+ * This is the Obsidian-supported way and survives leaf remounts.
+ */
+export const markdownBlockFocusEditorExtension = [
 	focusRangeField,
 	focusEmbedSyncPlugin,
 	EditorView.updateListener.of((update) => {
 		if (!update.selectionSet) {
 			return;
 		}
-		const host = focusHosts.get(update.view);
-		if (!host) {
+		if (!activeFocusService?.isActive()) {
+			return;
+		}
+		const ignoreUntil = ignoreSelectionFocusUntil.get(update.view) ?? 0;
+		if (Date.now() < ignoreUntil) {
 			return;
 		}
 		const line =
 			update.state.doc.lineAt(update.state.selection.main.head).number - 1;
-		host.onFocusLine(line);
+		activeFocusService.handleEditorFocusLine(update.view, line);
 	}),
 	EditorView.domEventHandlers({
 		mousedown(event, view) {
-			const host = focusHosts.get(view);
-			if (!host) {
+			if (!activeFocusService?.isActive()) {
 				return false;
 			}
-			// Leave videos/images alone: no focus switching from media clicks.
-			if (event.target instanceof Element && isMediaEmbedElement(event.target)) {
+			if (
+				event.target instanceof Element &&
+				isMediaEmbedElement(event.target)
+			) {
 				return false;
 			}
-
-			const target = event.target;
-			if (target instanceof Element) {
-				const annotation = target.closest(
-					ANNOTATION_EMBED_SELECTOR,
-				) as HTMLElement | null;
-				if (annotation) {
-					const line = resolveLineFromDom(view, annotation);
-					if (line != null) {
-						host.onFocusLine(line);
-						return false;
-					}
-				}
+			const line = resolveFocusLineFromPointerEvent(view, event);
+			if (line == null) {
+				return false;
 			}
-
-			try {
-				const pos = view.posAtCoords({
-					x: event.clientX,
-					y: event.clientY,
-				});
-				if (pos != null) {
-					host.onFocusLine(view.state.doc.lineAt(pos).number - 1);
-				}
-			} catch {
-				/* ignore */
-			}
+			lockPointerFocus(view);
+			activeFocusService.handleEditorFocusLine(view, line);
 			return false;
 		},
 	}),
@@ -303,7 +402,6 @@ function readCursorLine(view: MarkdownView): number {
 }
 
 export class MarkdownBlockFocusModeService {
-	private readonly installedViews = new WeakSet<EditorView>();
 	private readonly leafRanges = new WeakMap<
 		WorkspaceLeaf,
 		MarkdownBlockFocusRange | null
@@ -312,11 +410,16 @@ export class MarkdownBlockFocusModeService {
 		WorkspaceLeaf,
 		() => void
 	>();
+	private readonly bindRetryTimers = new WeakMap<WorkspaceLeaf, number>();
 	private workspaceHooksRegistered = false;
 	private workspaceDisposer: (() => void) | null = null;
 	private active = false;
 
 	constructor(private readonly app: App) {}
+
+	isActive(): boolean {
+		return this.active && isFocusModeEnabled(this.app);
+	}
 
 	destroy(): void {
 		this.disable();
@@ -341,12 +444,16 @@ export class MarkdownBlockFocusModeService {
 
 	enable(): void {
 		this.active = true;
+		activeFocusService = this;
 		this.registerWorkspaceHooks();
 		this.syncAllMarkdownLeaves({ seedFromCursor: true });
 	}
 
 	disable(): void {
 		this.active = false;
+		if (activeFocusService === this) {
+			activeFocusService = null;
+		}
 		this.unregisterWorkspaceHooks();
 		this.clearAll();
 	}
@@ -358,81 +465,39 @@ export class MarkdownBlockFocusModeService {
 	}
 
 	/**
-	 * IR open path: seed the initial focused block, then user can click freely.
+	 * Editor extension entry: map a CM line into the owning MarkdownView and focus
+	 * its semantic block. Independent of how the note was opened (IR or not).
 	 */
-	async applyForParsedReadingTarget(
-		parsed: ParsedReadingTarget,
-		options: { delayMs?: number } = {},
-	): Promise<boolean> {
-		if (!isFocusModeEnabled(this.app)) {
-			return false;
+	handleEditorFocusLine(editorView: EditorView, line: number): void {
+		if (!this.isActive()) {
+			return;
 		}
-		this.active = true;
-		this.registerWorkspaceHooks();
-
-		if (
-			parsed.kind !== "vault-block" &&
-			parsed.kind !== "vault-link" &&
-			parsed.kind !== "vault-file"
-		) {
-			return false;
+		const view = this.findMarkdownViewForEditor(editorView);
+		if (!view) {
+			return;
 		}
-
-		const fragment = parsed.blockId
-			? `^${parsed.blockId}`
-			: extractFocusFragmentFromResumeLink(
-					parsed.resumeLink || parsed.rawInput || "",
-			  );
-		if (parsed.kind === "vault-file" && !fragment) {
-			await this.applyAfterOpen(null, options.delayMs ?? 180);
-			return true;
-		}
-
-		const target: MarkdownBlockFocusTarget = {
-			blockId: parsed.blockId || null,
-			fragment: fragment || null,
-		};
-		return await this.applyAfterOpen(target, options.delayMs ?? 180);
+		const range = this.resolveRangeAtLine(view, line);
+		this.applyRangeToView(view, range);
 	}
 
-	async applyAfterOpen(
-		target: MarkdownBlockFocusTarget | null,
-		delayMs = 180,
-	): Promise<boolean> {
-		if (!isFocusModeEnabled(this.app)) {
-			return false;
+	private findMarkdownViewForEditor(
+		editorView: EditorView,
+	): MarkdownView | null {
+		for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+			const view = leaf.view;
+			if (view?.getViewType?.() !== "markdown") {
+				continue;
+			}
+			const md = view as MarkdownView;
+			if (getEditorView(md) === editorView) {
+				return md;
+			}
 		}
-		this.active = true;
-		this.registerWorkspaceHooks();
-
-		await new Promise<void>((resolve) => {
-			window.setTimeout(resolve, Math.max(0, delayMs));
-		});
-
-		const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-		if (!view?.file) {
-			return false;
+		const active = this.app.workspace.getActiveViewOfType(MarkdownView);
+		if (active && getEditorView(active) === editorView) {
+			return active;
 		}
-
-		if (!target) {
-			this.activateMarkdownView(view, {
-				seedFromCursor: true,
-			});
-			return true;
-		}
-
-		const lineCount = readLineCount(view);
-		const range = resolveMarkdownBlockFocusRange(
-			this.app,
-			view.file,
-			target,
-			lineCount,
-		);
-		this.activateMarkdownView(view, {
-			seedRange: range,
-			seedFromCursor: !range,
-		});
-		return Boolean(range);
+		return null;
 	}
 
 	private registerWorkspaceHooks(): void {
@@ -442,7 +507,7 @@ export class MarkdownBlockFocusModeService {
 		this.workspaceHooksRegistered = true;
 
 		const onActiveLeaf = this.app.workspace.on("active-leaf-change", () => {
-			if (!this.active || !isFocusModeEnabled(this.app)) {
+			if (!this.isActive()) {
 				return;
 			}
 			const view = this.app.workspace.getActiveViewOfType(MarkdownView);
@@ -452,15 +517,31 @@ export class MarkdownBlockFocusModeService {
 		});
 
 		const onLayout = this.app.workspace.on("layout-change", () => {
-			if (!this.active || !isFocusModeEnabled(this.app)) {
+			if (!this.isActive()) {
 				return;
 			}
-			this.syncAllMarkdownLeaves({ seedFromCursor: false });
+			this.syncAllMarkdownLeaves({
+				seedFromCursor: true,
+				onlyIfEmpty: true,
+			});
+		});
+
+		const onFileOpen = this.app.workspace.on("file-open", () => {
+			if (!this.isActive()) {
+				return;
+			}
+			window.setTimeout(() => {
+				const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+				if (view) {
+					this.activateMarkdownView(view, { seedFromCursor: true });
+				}
+			}, 50);
 		});
 
 		this.workspaceDisposer = () => {
 			this.app.workspace.offref(onActiveLeaf);
 			this.app.workspace.offref(onLayout);
+			this.app.workspace.offref(onFileOpen);
 		};
 	}
 
@@ -470,14 +551,21 @@ export class MarkdownBlockFocusModeService {
 		this.workspaceHooksRegistered = false;
 	}
 
-	private syncAllMarkdownLeaves(options: { seedFromCursor: boolean }): void {
+	private syncAllMarkdownLeaves(options: {
+		seedFromCursor: boolean;
+		onlyIfEmpty?: boolean;
+	}): void {
 		for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
 			const view = leaf.view;
 			if (view?.getViewType?.() !== "markdown") {
 				continue;
 			}
+			const existing = this.leafRanges.get(leaf);
+			const seedFromCursor =
+				options.seedFromCursor &&
+				(!options.onlyIfEmpty || existing == null);
 			this.activateMarkdownView(view as MarkdownView, {
-				seedFromCursor: options.seedFromCursor,
+				seedFromCursor,
 			});
 		}
 	}
@@ -489,7 +577,7 @@ export class MarkdownBlockFocusModeService {
 			seedRange?: MarkdownBlockFocusRange | null;
 		} = {},
 	): void {
-		if (!this.active || !isFocusModeEnabled(this.app)) {
+		if (!this.isActive()) {
 			this.clearView(view);
 			return;
 		}
@@ -511,33 +599,39 @@ export class MarkdownBlockFocusModeService {
 		if (!nextRange && options.seedFromCursor) {
 			nextRange = this.resolveRangeAtLine(view, readCursorLine(view));
 		}
+		// Never leave the note with root-class dimming but no active block.
+		if (!nextRange) {
+			nextRange = this.resolveRangeAtLine(view, readCursorLine(view));
+		}
 
-		this.bindEditorInteraction(view);
 		this.bindPreviewInteraction(view);
 		this.applyRangeToView(view, nextRange);
+
+		if (!getEditorView(view)) {
+			this.scheduleBindRetry(view);
+		}
 	}
 
-	private bindEditorInteraction(view: MarkdownView): void {
-		const editorView = getEditorView(view);
-		if (!editorView) {
-			return;
+	private scheduleBindRetry(view: MarkdownView): void {
+		const prev = this.bindRetryTimers.get(view.leaf);
+		if (prev != null) {
+			window.clearTimeout(prev);
 		}
-		if (!this.installedViews.has(editorView)) {
-			editorView.dispatch({
-				effects: StateEffect.appendConfig.of(focusInteractionExtension),
-			});
-			this.installedViews.add(editorView);
-		}
-
-		focusHosts.set(editorView, {
-			onFocusLine: (line) => {
-				if (!this.active || !isFocusModeEnabled(this.app)) {
-					return;
-				}
-				const range = this.resolveRangeAtLine(view, line);
-				this.applyRangeToView(view, range);
-			},
-		});
+		const timer = window.setTimeout(() => {
+			this.bindRetryTimers.delete(view.leaf);
+			if (!this.isActive() || !view.file) {
+				return;
+			}
+			if (!getEditorView(view)) {
+				return;
+			}
+			const existing = this.leafRanges.get(view.leaf);
+			this.applyRangeToView(
+				view,
+				existing ?? this.resolveRangeAtLine(view, readCursorLine(view)),
+			);
+		}, 120);
+		this.bindRetryTimers.set(view.leaf, timer);
 	}
 
 	private bindPreviewInteraction(view: MarkdownView): void {
@@ -552,14 +646,13 @@ export class MarkdownBlockFocusModeService {
 		}
 
 		const onClick = (event: MouseEvent) => {
-			if (!this.active || !isFocusModeEnabled(this.app)) {
+			if (!this.isActive()) {
 				return;
 			}
 			const target = event.target as HTMLElement | null;
 			if (!target) {
 				return;
 			}
-			// Videos/images stay normal and must not steal annotation focus.
 			if (isMediaEmbedElement(target)) {
 				return;
 			}
@@ -621,21 +714,29 @@ export class MarkdownBlockFocusModeService {
 		const unchanged = rangesEqual(previous ?? null, range);
 		if (!unchanged) {
 			this.leafRanges.set(view.leaf, range);
+		} else if (previous === undefined) {
+			this.leafRanges.set(view.leaf, range);
 		}
 
 		const editorView = getEditorView(view);
-		if (editorView && this.installedViews.has(editorView)) {
+		if (editorView) {
 			try {
-				if (!unchanged || previous === undefined) {
+				const fieldPresent =
+					editorView.state.field(focusRangeField, false) !== undefined;
+				if (fieldPresent && (!unchanged || previous === undefined)) {
 					editorView.dispatch({
 						effects: setFocusRangeEffect.of(range),
 					});
 				}
-				syncAnnotationEmbedActiveClasses(editorView, range);
+				// DOM sync is the reliable visibility path (Border-like).
+				syncEditorFocusDomClasses(editorView, range);
 			} catch {
 				/* editor may be torn down */
 			}
-		} else if (range) {
+			return;
+		}
+
+		if (range) {
 			this.applyPreviewFocusByIndex(view, range.fromLine);
 		}
 	}
@@ -664,6 +765,11 @@ export class MarkdownBlockFocusModeService {
 	}
 
 	private clearLeaf(leaf: WorkspaceLeaf): void {
+		const retry = this.bindRetryTimers.get(leaf);
+		if (retry != null) {
+			window.clearTimeout(retry);
+			this.bindRetryTimers.delete(leaf);
+		}
 		this.previewClickDisposers.get(leaf)?.();
 		this.previewClickDisposers.delete(leaf);
 		this.leafRanges.delete(leaf);
@@ -686,15 +792,15 @@ export class MarkdownBlockFocusModeService {
 
 		const editorView = getEditorView(view);
 		if (editorView) {
-			focusHosts.delete(editorView);
-			if (this.installedViews.has(editorView)) {
-				try {
+			try {
+				if (editorView.state.field(focusRangeField, false) !== undefined) {
 					editorView.dispatch({
 						effects: setFocusRangeEffect.of(null),
 					});
-				} catch {
-					/* ignore */
 				}
+				syncEditorFocusDomClasses(editorView, null);
+			} catch {
+				/* ignore */
 			}
 		}
 	}

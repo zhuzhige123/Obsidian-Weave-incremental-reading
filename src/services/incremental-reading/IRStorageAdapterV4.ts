@@ -92,11 +92,24 @@ export class IRStorageAdapterV4 {
 	}
 
 	/**
-	 * 获取单个内容块 (V4格式)
+	 * 获取单个内容块 (V4格式)。
+	 * 先查 legacy block 投影，再回退到现代 chunk 阅读点（AddReadingTarget 写入路径）。
 	 */
 	async getBlockV4(id: string): Promise<IRBlockV4 | null> {
-		const block = await this.storage.getBlock(id);
-		return block ? this.toV4(block) : null;
+		const normalizedId = String(id || "").trim();
+		if (!normalizedId) {
+			return null;
+		}
+		const block = await this.storage.getBlock(normalizedId);
+		if (block) {
+			return this.toV4(block);
+		}
+		const chunk = await this.storage.getChunkData(normalizedId);
+		if (!chunk || !hasValidChunkFilePath(chunk)) {
+			return null;
+		}
+		const allSources = await this.storage.getAllSources();
+		return this.chunkToV4Fast(chunk, allSources);
 	}
 
 	/**
@@ -246,6 +259,8 @@ export class IRStorageAdapterV4 {
 			blockId: chunk.chunkId,
 			contentHash: "",
 			status: chunk.scheduleStatus,
+			doneReason: chunk.doneReason,
+			doneAt: chunk.doneAt,
 			priorityUi,
 			priorityEff: chunk.priorityEff,
 			intervalDays: chunk.intervalDays,
@@ -456,9 +471,12 @@ export class IRStorageAdapterV4 {
 	/**
 	 * 保存内容块 (V4格式)
 	 */
-	async saveBlockV4(block: IRBlockV4): Promise<void> {
+	async saveBlockV4(
+		block: IRBlockV4,
+		options?: { skipScheduleCacheInvalidate?: boolean },
+	): Promise<void> {
 		const v3Block = this.toV3(block);
-		await this.storage.saveBlock(v3Block);
+		await this.storage.saveBlock(v3Block, options);
 		logger.debug(`[IRStorageAdapterV4] 保存V4内容块: ${block.id}`);
 	}
 

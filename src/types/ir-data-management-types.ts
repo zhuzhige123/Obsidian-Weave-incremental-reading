@@ -4,6 +4,8 @@ export interface IRVaultPointFileEntry {
 	topicId: string;
 	topicName: string;
 	pointCount: number;
+	/** 专题文件字节大小；无法读取时为 0 */
+	byteSize: number;
 	updatedAt: string;
 	isInCanonicalDir: boolean;
 }

@@ -179,7 +179,8 @@ export class IRReadingPointBatchService {
 		}
 
 		if (result.success > 0) {
-			this.storage.invalidateScheduleRuntimeCaches();
+			// 菜单 onApplied 会 recompute；此处用 content 避免先整表抹日索引。
+			this.storage.invalidateScheduleRuntimeCaches({ scope: "content" });
 		}
 
 		this.showResultNotice("move-topic", result);

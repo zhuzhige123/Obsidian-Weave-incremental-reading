@@ -15,7 +15,6 @@
  * - 新增 TagGroup（标签组/材料类型）数据结构
  * - 新增连续优先级轴（priorityUi/priorityEff）
  * - 新增防刷屏机制（dailyAppearances）
- * - 新增调度策略预设（IRScheduleStrategy）
  *
  * 结构说明:
  * - 添加 suspended 状态
@@ -1100,61 +1099,21 @@ export interface IRDocumentGroupMapStore {
 }
 
 // ============================================
-// v3.0 调度策略配置
+// v3.0 高级调度设置
 // ============================================
-
-/**
- * 调度策略类型 (v3.0)
- * - processing: 加工流（同日推进摘录/卡片/永久笔记加工）
- * - reading-list: 阅读清单（每天处理一点，不追求同日重复）
- */
-export type IRScheduleStrategyType = "processing" | "reading-list";
-
-/**
- * 调度策略配置 (v3.0)
- */
-export interface IRScheduleStrategy {
-	/** 策略类型 */
-	type: IRScheduleStrategyType;
-	/** 会话内最小间隔（分钟），null 表示禁用会话内分钟级调度 */
-	sessionMinIntervalMinutes: number | null;
-	/** 跨日最小间隔（小时） */
-	crossDayMinIntervalHours: number;
-	/** 同块每日出现上限 */
-	maxAppearancesPerBlockPerDay: number;
-	/** 每日时间预算（分钟） */
-	dailyTimeBudgetMinutes: number;
-}
-
-/**
- * 预设策略：加工流 (v3.0)
- */
-export const PROCESSING_STRATEGY: IRScheduleStrategy = {
-	type: "processing",
-	sessionMinIntervalMinutes: 10,
-	crossDayMinIntervalHours: 6,
-	maxAppearancesPerBlockPerDay: 2,
-	dailyTimeBudgetMinutes: 40,
-};
-
-/**
- * 预设策略：阅读清单 (v3.0)
- */
-export const READING_LIST_STRATEGY: IRScheduleStrategy = {
-	type: "reading-list",
-	sessionMinIntervalMinutes: null,
-	crossDayMinIntervalHours: 24,
-	maxAppearancesPerBlockPerDay: 1,
-	dailyTimeBudgetMinutes: 40,
-};
 
 /**
  * 高级调度设置 (v3.0)
  */
 export interface IRAdvancedScheduleSettings {
-	/** 同一内容块每日最大出现次数 (覆盖策略默认值) */
+	/**
+	 * @deprecated Dual presets removed; runtime always uses universal defaults.
+	 * Kept so older snapshots still type-check.
+	 */
+	scheduleStrategy?: "processing" | "reading-list";
+	/** 同一内容块每日最大出现次数 */
 	maxAppearancesPerDay?: number;
-	/** 每日时间预算（分钟）(覆盖策略默认值) */
+	/** 每日时间预算（分钟） */
 	dailyTimeBudgetMinutes?: number;
 	/** 心流 stretch 百分比（0-40，默认 15） */
 	flowStretchPercent?: number;
@@ -1208,6 +1167,7 @@ export interface IRAdvancedScheduleSettings {
  * 默认高级调度设置 (v3.0)
  */
 export const DEFAULT_ADVANCED_SCHEDULE_SETTINGS: IRAdvancedScheduleSettings = {
+	scheduleStrategy: "processing",
 	maxAppearancesPerDay: 2,
 	dailyTimeBudgetMinutes: 40,
 	flowStretchPercent: 15,

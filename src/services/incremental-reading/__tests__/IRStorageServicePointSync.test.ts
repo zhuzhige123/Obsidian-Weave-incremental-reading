@@ -805,4 +805,206 @@ describe("IRStorageService point sync", () => {
 		);
 		expect(files.has("weave Incremental reading/blocks.json")).toBe(false);
 	});
+
+	it("saveChunkDataBatch 写失败应上抛，且成功后统一失效调度缓存", async () => {
+		const { app } = createMemoryApp();
+		const service = new IRStorageService(app as any);
+		await service.initialize();
+
+		const invalidateSpy = vi.spyOn(service, "invalidateScheduleRuntimeCaches");
+		pointStorageSpies.syncChunkPoint.mockResolvedValueOnce({} as any);
+
+		await service.saveChunkDataBatch([
+			{
+				chunkId: "chunk-batch-1",
+				sourceId: "src-1",
+				filePath: "Notes/a.md",
+				scheduleStatus: "queued",
+				priorityUi: 5,
+				priorityEff: 5,
+				nextRepDate: Date.now(),
+				updatedAt: Date.now(),
+			} as any,
+		]);
+
+		expect(pointStorageSpies.syncChunkPoint).toHaveBeenCalled();
+		expect(invalidateSpy).toHaveBeenCalledTimes(1);
+
+		invalidateSpy.mockClear();
+		pointStorageSpies.syncChunkPoint.mockRejectedValueOnce(
+			new Error("sync failed"),
+		);
+
+		await expect(
+			service.saveChunkDataBatch([
+				{
+					chunkId: "chunk-batch-2",
+					sourceId: "src-1",
+					filePath: "Notes/b.md",
+					scheduleStatus: "queued",
+					priorityUi: 5,
+					priorityEff: 5,
+					nextRepDate: Date.now(),
+					updatedAt: Date.now(),
+				} as any,
+			]),
+		).rejects.toThrow("sync failed");
+		expect(invalidateSpy).not.toHaveBeenCalled();
+
+		invalidateSpy.mockRestore();
+	});
+
+	it("saveChunkDataBatch 可跳过缓存失效；saveBlocks 成功后会失效", async () => {
+		const { app } = createMemoryApp();
+		const service = new IRStorageService(app as any);
+		await service.initialize();
+
+		const invalidateSpy = vi.spyOn(service, "invalidateScheduleRuntimeCaches");
+		pointStorageSpies.syncChunkPoint.mockResolvedValue({} as any);
+		pointStorageSpies.syncLegacyPoint.mockResolvedValue({} as any);
+
+		await service.saveChunkDataBatch(
+			[
+				{
+					chunkId: "chunk-skip-1",
+					sourceId: "src-1",
+					filePath: "Notes/c.md",
+					scheduleStatus: "queued",
+					priorityUi: 4,
+					priorityEff: 4,
+					nextRepDate: Date.now(),
+					updatedAt: Date.now(),
+				} as any,
+			],
+			{ skipScheduleCacheInvalidate: true },
+		);
+		expect(invalidateSpy).not.toHaveBeenCalled();
+
+		await service.saveBlocks([
+			{
+				id: "legacy-batch-1",
+				filePath: "Notes/d.md",
+				state: "new",
+				priority: 2,
+				priorityUi: 5,
+				priorityEff: 5,
+				tags: [],
+				createdAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString(),
+			} as any,
+		]);
+		expect(pointStorageSpies.syncLegacyPoint).toHaveBeenCalled();
+		expect(invalidateSpy).toHaveBeenCalledTimes(1);
+
+		invalidateSpy.mockRestore();
+	});
+
+	it("saveBlock 对 .canvas + notes?node= 一次写出 canvas-node locator", async () => {
+		const { app } = createMemoryApp();
+		const service = new IRStorageService(app as any);
+		await service.initialize();
+
+		await service.saveDeck({
+			id: "topic-canvas",
+			name: "Canvas Topic",
+			path: "Canvas Topic",
+			blockIds: [],
+			sourceFiles: [],
+			createdAt: new Date().toISOString(),
+			updatedAt: new Date().toISOString(),
+		} as any);
+
+		pointStorageSpies.syncLegacyPoint.mockResolvedValueOnce({} as any);
+		await service.saveBlock(
+			{
+				id: "canvas-legacy-1",
+				filePath: "Boards/demo.canvas",
+				state: "new",
+				priority: 2,
+				priorityUi: 5,
+				priorityEff: 5,
+				headingText: "节点标题",
+				headingPath: ["节点标题"],
+				notes: "![[Boards/demo.canvas?node=node-42|节点标题]]",
+				deckPath: "topic-canvas",
+				tags: [],
+				createdAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString(),
+			} as any,
+			{ skipScheduleCacheInvalidate: true },
+		);
+
+		expect(pointStorageSpies.syncLegacyPoint).toHaveBeenCalledWith(
+			expect.objectContaining({
+				id: "canvas-legacy-1",
+				locatorType: "canvas-node",
+				locator: expect.objectContaining({
+					canvasPath: "Boards/demo.canvas",
+					nodeId: "node-42",
+					sourcePath: "Boards/demo.canvas",
+				}),
+				metadata: expect.objectContaining({
+					canvasNodeId: "node-42",
+				}),
+			}),
+			expect.objectContaining({ preserveExisting: false }),
+		);
+	});
+
+	it("updateChunkDecks 同步失败应上抛，成功后用 content scope 失效", async () => {
+		const { app } = createMemoryApp();
+		const service = new IRStorageService(app as any);
+		await service.initialize();
+
+		await service.saveDeck({
+			id: "topic-decks",
+			name: "Decks Topic",
+			path: "Decks Topic",
+			blockIds: [],
+			sourceFiles: [],
+			createdAt: new Date().toISOString(),
+			updatedAt: new Date().toISOString(),
+		} as any);
+		await service.saveChunkData({
+			chunkId: "chunk-decks-1",
+			sourceId: "src-decks",
+			filePath: "Notes/decks.md",
+			topicIds: [],
+			deckIds: [],
+			scheduleStatus: "queued",
+			priorityUi: 5,
+			priorityEff: 5,
+			intervalDays: 1,
+			nextRepDate: Date.now(),
+			stats: {
+				impressions: 0,
+				totalReadingTimeSec: 0,
+				effectiveReadingTimeSec: 0,
+				extracts: 0,
+				cardsCreated: 0,
+				notesWritten: 0,
+				lastInteraction: 0,
+				lastShownAt: 0,
+			},
+			meta: {},
+			createdAt: Date.now(),
+			updatedAt: Date.now(),
+		} as any);
+
+		const invalidateSpy = vi.spyOn(service, "invalidateScheduleRuntimeCaches");
+		pointStorageSpies.syncChunkPoint.mockRejectedValueOnce(
+			new Error("deck sync failed"),
+		);
+
+		await expect(
+			service.updateChunkDecks("chunk-decks-1", ["topic-decks"]),
+		).rejects.toThrow("deck sync failed");
+		expect(invalidateSpy).not.toHaveBeenCalled();
+
+		pointStorageSpies.syncChunkPoint.mockResolvedValueOnce({} as any);
+		await service.updateChunkDecks("chunk-decks-1", ["topic-decks"]);
+		expect(invalidateSpy).toHaveBeenCalledWith({ scope: "content" });
+
+		invalidateSpy.mockRestore();
+	});
 });

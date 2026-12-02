@@ -3,11 +3,13 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 const {
 	getPointIdsForDateMock,
 	peekWarmScheduleSourcesMock,
+	peekWarmLeanEntriesMock,
 	getPointSnapshotByIdMock,
 	isMemoryStoreEmptyMock,
 } = vi.hoisted(() => ({
 	getPointIdsForDateMock: vi.fn(),
 	peekWarmScheduleSourcesMock: vi.fn(),
+	peekWarmLeanEntriesMock: vi.fn(),
 	getPointSnapshotByIdMock: vi.fn(),
 	isMemoryStoreEmptyMock: vi.fn(),
 }));
@@ -29,6 +31,7 @@ vi.mock("../IRDueDateIndexService", async (importOriginal) => {
 vi.mock("../IRScheduleIndexService", () => ({
 	getSharedIRScheduleIndexService: () => ({
 		peekWarmScheduleSources: peekWarmScheduleSourcesMock,
+		peekWarmLeanEntries: peekWarmLeanEntriesMock,
 	}),
 }));
 
@@ -51,6 +54,7 @@ describe("IRDueDateDayHydrateService", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		getPointIdsForDateMock.mockResolvedValue([]);
+		peekWarmLeanEntriesMock.mockResolvedValue(null);
 		peekWarmScheduleSourcesMock.mockResolvedValue(null);
 		getPointSnapshotByIdMock.mockResolvedValue(null);
 		isMemoryStoreEmptyMock.mockReturnValue(false);
@@ -275,5 +279,57 @@ describe("IRDueDateDayHydrateService", () => {
 
 		expect(merged.materialsByDate.get("2026-07-19") || []).toEqual([]);
 		expect(merged.filledDateKeys).toContain("2026-07-19");
+	});
+
+	test("deck-scoped merge keeps other topics and reports deck-only summary", async () => {
+		getPointIdsForDateMock.mockResolvedValue(["deck-a-1", "deck-b-1"]);
+		peekWarmLeanEntriesMock.mockResolvedValue([
+			{
+				id: "deck-a-1",
+				kind: "chunk",
+				deckId: "deck-a",
+				nextRepDate: Date.parse("2026-07-14T00:00:00"),
+				status: "queued",
+				title: "A",
+				sourcePath: "a.md",
+				updatedAt: "2026-07-14T00:00:00.000Z",
+				priority: 5,
+				intervalDays: 1,
+			},
+			{
+				id: "deck-b-1",
+				kind: "chunk",
+				deckId: "deck-b",
+				nextRepDate: Date.parse("2026-07-14T00:00:00"),
+				status: "queued",
+				title: "B",
+				sourcePath: "b.md",
+				updatedAt: "2026-07-14T00:00:00.000Z",
+				priority: 5,
+				intervalDays: 1,
+			},
+		]);
+
+		const existingOtherTopic = [
+			{
+				id: "deck-b-1",
+				deckId: "deck-b",
+				title: "B",
+			} as ScheduleItem,
+		];
+
+		const merged = await mergeDueIndexIntoPriorityProjection(app, {
+			dateKeys: ["2026-07-14"],
+			deckIds: ["deck-a"],
+			materialsByDate: new Map([["2026-07-14", existingOtherTopic]]),
+			daySummaries: new Map([["2026-07-14", { totalCount: 1 }]]),
+			todayKey: "2026-07-14",
+			allowPointSnapshotFallback: false,
+		});
+
+		const items = merged.materialsByDate.get("2026-07-14") || [];
+		expect(items.map((item) => item.id).sort()).toEqual(["deck-a-1", "deck-b-1"]);
+		expect(merged.daySummaries.get("2026-07-14")?.totalCount).toBe(1);
+		expect(merged.filledDateKeys).toEqual(["2026-07-14"]);
 	});
 });

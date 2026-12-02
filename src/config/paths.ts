@@ -384,6 +384,8 @@ export function getPluginPathsById(
 				root: irCacheRoot,
 				irCalendarCache: `${irCacheRoot}/ir-calendar-cache.json`,
 				irCalendarDayIndex: `${irCacheRoot}/ir-calendar-day-index.json`,
+				/** 日投影按月切片目录（与 ir-calendar-day-index.json 清单配套）。 */
+				irCalendarDayIndexShards: `${irCacheRoot}/ir-calendar-day-index`,
 				scheduleIndex: `${irCacheRoot}/schedule-index.json`,
 				epubBacklinkHighlightsCache: `${irCacheRoot}/epub-backlink-highlights-cache.json`,
 				documentGroupMap: `${irCacheRoot}/document-group-map.json`,

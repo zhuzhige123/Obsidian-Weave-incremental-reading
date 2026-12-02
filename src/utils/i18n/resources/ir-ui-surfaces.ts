@@ -33,6 +33,8 @@ const zhIrDataMgmt: TranslationKey = {
 		migratedBatch: "已迁移 {count} 个专题文件",
 		batchMigrateFailed: "批量迁移失败",
 		emptyFileDeleted: "已删除空专题文件",
+		topicFileDeleted: "已删除专题文件",
+		revealFailedPathCopied: "无法打开系统资源管理器，已复制路径：{path}",
 		legacyMigrationDone: "旧存储迁移完成：成功 {success}，失败 {failed}",
 		legacyMigrationFailed: "旧存储迁移失败",
 		mergeSuccessWithResolutions:
@@ -81,6 +83,10 @@ const zhIrDataMgmt: TranslationKey = {
 		deleteEmptyConfirm: "删除",
 		deleteEmptyBody:
 			"该专题文件没有任何阅读点：\n{path}\n\n是否删除此 .irdeck 文件？",
+		deleteTopicTitle: "删除专题文件",
+		deleteTopicConfirm: "删除",
+		deleteTopicBody:
+			"将删除专题「{topic}」及其 {pointCount} 个阅读点：\n{path}\n\n此操作不可撤销。",
 		legacyMigrationTitle: "执行旧存储迁移",
 		legacyMigrationConfirm: "开始迁移",
 		legacyMigrationBody:
@@ -98,7 +104,7 @@ const zhIrDataMgmt: TranslationKey = {
 		ariaLabel: "查看当前标签页说明",
 		dialogLabel: "当前标签页说明",
 		vault:
-			"列出 Obsidian 文件列表可见的全部 .irdeck。可将散落文件一键移动到规范目录 {canonicalDir}；同专题 ID 的多份文件会排在同一目录下（第 2 份起使用 .part2 后缀）。",
+			"日历与运行时只认规范目录 {canonicalDir}。本页会扫描库内全部 .irdeck（含散落文件），可一键迁入规范目录；同专题 ID 的多份文件会排在同一目录下（第 2 份起使用 .part2 后缀）。",
 		vaultCanonicalPending: "（扫描后显示）",
 		format:
 			"检查 .irdeck 是否符合当前数据结构；可清理无效来源路径、将 legacy-block 统一为 chunk 格式、迁移旧 schema；空专题可删除。",
@@ -124,6 +130,7 @@ const zhIrDataMgmt: TranslationKey = {
 		topic: "专题",
 		path: "路径",
 		points: "阅读点",
+		fileSize: "专题文件大小",
 		status: "状态",
 		issues: "问题",
 		actions: "操作",
@@ -157,11 +164,14 @@ const zhIrDataMgmt: TranslationKey = {
 	vault: {
 		pathPanelTitle: "路径规范整理",
 		pathPanelDesc:
-			"默认规范目录为 {canonicalDir}。在下方设置目标目录后，可一键移动散落文件。",
+			"运行时只认规范目录 {canonicalDir}。在下方设置目标目录后，可把扫描到的散落 .irdeck 一键迁入。",
 		targetDir: "目标目录",
 		normalizeMove: "一键规范移动（{count}）",
 		statusInCanonical: "已在规范目录",
 		statusPending: "待整理",
+		moreActions: "更多操作",
+		menuDelete: "删除",
+		menuRevealInSystem: "在系统资源管理器中显示",
 	},
 	duplicates: {
 		groupsTitle: "重复专题组",
@@ -225,6 +235,9 @@ const enIrDataMgmt: TranslationKey = {
 		migratedBatch: "Migrated {count} topic files",
 		batchMigrateFailed: "Batch migration failed",
 		emptyFileDeleted: "Empty topic file deleted",
+		topicFileDeleted: "Topic file deleted",
+		revealFailedPathCopied:
+			"Could not open the system file manager. Path copied: {path}",
 		legacyMigrationDone:
 			"Legacy storage migration finished: {success} succeeded, {failed} failed",
 		legacyMigrationFailed: "Legacy storage migration failed",
@@ -277,6 +290,10 @@ const enIrDataMgmt: TranslationKey = {
 		deleteEmptyConfirm: "Delete",
 		deleteEmptyBody:
 			"This topic file has no reading points:\n{path}\n\nDelete this .irdeck file?",
+		deleteTopicTitle: "Delete topic file",
+		deleteTopicConfirm: "Delete",
+		deleteTopicBody:
+			"Delete topic “{topic}” and its {pointCount} reading point(s):\n{path}\n\nThis cannot be undone.",
 		legacyMigrationTitle: "Run legacy storage migration",
 		legacyMigrationConfirm: "Start migration",
 		legacyMigrationBody:
@@ -294,7 +311,7 @@ const enIrDataMgmt: TranslationKey = {
 		ariaLabel: "View help for the current tab",
 		dialogLabel: "Current tab help",
 		vault:
-			"Lists every visible .irdeck file in Obsidian. Scattered files can be moved into the canonical directory {canonicalDir} in one step. Multiple files for the same topic ID are grouped in one folder (.part2 suffix from the second copy onward).",
+			"Calendar and runtime only use the canonical directory {canonicalDir}. This page scans every .irdeck in the vault (including scattered files) so you can move them into the canonical directory in one step. Multiple files for the same topic ID are grouped in one folder (.part2 suffix from the second copy onward).",
 		vaultCanonicalPending: "(shown after scan)",
 		format:
 			"Checks .irdeck schema compliance; cleans invalid source paths; unifies legacy-block points to chunk format; migrates old schemas; deletes empty topic files.",
@@ -321,6 +338,7 @@ const enIrDataMgmt: TranslationKey = {
 		topic: "Topic",
 		path: "Path",
 		points: "Reading points",
+		fileSize: "Topic file size",
 		status: "Status",
 		issues: "Issues",
 		actions: "Actions",
@@ -355,11 +373,14 @@ const enIrDataMgmt: TranslationKey = {
 	vault: {
 		pathPanelTitle: "Path normalization",
 		pathPanelDesc:
-			"The default canonical directory is {canonicalDir}. Set a target directory below to move scattered files in one step.",
+			"Runtime only uses the canonical directory {canonicalDir}. Set a target directory below to move scanned scattered .irdeck files in one step.",
 		targetDir: "Target directory",
 		normalizeMove: "Normalize paths ({count})",
 		statusInCanonical: "In canonical directory",
 		statusPending: "Needs cleanup",
+		moreActions: "More actions",
+		menuDelete: "Delete",
+		menuRevealInSystem: "Show in system explorer",
 	},
 	duplicates: {
 		groupsTitle: "Duplicate topic groups",
@@ -630,11 +651,15 @@ const enIrBlockInfo: TranslationKey = {
 
 const zhIrSettingsStandalone: TranslationKey = {
 	tabs: {
-		basic: "基础",
-		coreScheduling: "基础调度",
-		advanced: "高级调度",
+		basic: "通用",
+		coreScheduling: "调度",
+		advanced: "标签组",
 		license: "授权",
 		about: "关于",
+	},
+	generalPrefs: {
+		title: "界面与阅读偏好",
+		description: "语言、功能入口显示、Markdown 聚焦阅读，以及材料列表打开段落工作台的方式。",
 	},
 	language: {
 		title: "界面语言",
@@ -651,17 +676,12 @@ const zhIrSettingsStandalone: TranslationKey = {
 	premiumPreview: {
 		title: "显示高级功能预览",
 		description:
-			"开启后，基础设置页与阅读器中会显示锁定状态的高级功能入口；关闭后全部隐藏。",
+			"开启后，设置与阅读器中会显示锁定状态的高级功能入口；关闭后全部隐藏。",
 	},
 	dataFolders: {
 		title: "数据文件夹配置",
 		description:
 			"配置插件数据文件夹与阅读点默认位置。插件机读数据（points、materials、registry 等）统一保存在所选数据文件夹下。",
-		localDataName: "增量阅读本地数据文件夹",
-		localDataDesc:
-			"用于选择增量阅读数据在仓库中的本地目录；建议使用独立子目录，便于后续迁移与备份。",
-		localDataPlaceholder: "例如：weave Incremental reading/local-data",
-		localDataPicker: "选择增量阅读本地数据文件夹...",
 		saveFolderName: "插件数据文件夹",
 		saveFolderDesc:
 			"选择插件数据文件夹。留空使用默认「weave Incremental reading」；points、materials、registry 等会自动保存在该文件夹下，与 Weave 系列其它插件的 weave/ 目录隔离。",
@@ -672,10 +692,6 @@ const zhIrSettingsStandalone: TranslationKey = {
 			"仅用于新建 Markdown 阅读点（MD 阅读点）的默认保存路径；留空则遵循 Obsidian 新建笔记位置。",
 		readingPointPlaceholder: "留空则使用 Obsidian 默认位置",
 		readingPointPicker: "选择阅读点默认保存文件夹...",
-		dataMgmtName: "增量阅读数据管理",
-		dataMgmtDesc:
-			"整理库内 .irdeck 路径、比较重复专题差异、恢复或清理插件备份中的孤立专题文件。",
-		openDataMgmt: "打开数据管理",
 		choose: "选择",
 	},
 	about: {
@@ -717,11 +733,16 @@ const zhIrSettingsStandalone: TranslationKey = {
 
 const enIrSettingsStandalone: TranslationKey = {
 	tabs: {
-		basic: "Basic",
-		coreScheduling: "Core scheduling",
-		advanced: "Advanced scheduling",
+		basic: "General",
+		coreScheduling: "Scheduling",
+		advanced: "Tag groups",
 		license: "License",
 		about: "About",
+	},
+	generalPrefs: {
+		title: "Interface & reading preferences",
+		description:
+			"Language, feature entry visibility, Markdown focused reading, and opening the paragraph workbench from the materials list.",
 	},
 	language: {
 		title: "Interface language",
@@ -738,17 +759,12 @@ const enIrSettingsStandalone: TranslationKey = {
 	premiumPreview: {
 		title: "Show advanced feature preview",
 		description:
-			"When enabled, locked advanced feature entries appear in basic settings and the reader; when disabled, they are hidden.",
+			"When enabled, locked advanced feature entries appear in settings and the reader; when disabled, they are hidden.",
 	},
 	dataFolders: {
 		title: "Data folder configuration",
 		description:
 			"Configure the plugin data folder and default reading-point location. Machine-readable IR data (points, materials, registry, etc.) is stored under the selected data folder.",
-		localDataName: "Incremental reading local data folder",
-		localDataDesc:
-			"Vault folder for incremental-reading local data. Use a dedicated subfolder for easier migration and backup.",
-		localDataPlaceholder: "e.g. weave Incremental reading/local-data",
-		localDataPicker: "Choose incremental reading local data folder...",
 		saveFolderName: "Plugin data folder",
 		saveFolderDesc:
 			"Choose the plugin data folder. Leave blank for the default “weave Incremental reading”; points, materials, registry, etc. are saved under it automatically, isolated from other Weave-series weave/ folders.",
@@ -759,10 +775,6 @@ const enIrSettingsStandalone: TranslationKey = {
 			"Default save path for new Markdown reading points only. Leave blank to follow Obsidian’s new-note location.",
 		readingPointPlaceholder: "Leave blank for Obsidian default",
 		readingPointPicker: "Choose default reading-point save folder...",
-		dataMgmtName: "Incremental reading data management",
-		dataMgmtDesc:
-			"Normalize .irdeck paths, compare duplicate topics, and recover or clean orphan topic files in plugin backups.",
-		openDataMgmt: "Open data management",
 		choose: "Choose",
 	},
 	about: {
@@ -945,13 +957,6 @@ const zhIrAnalytics: TranslationKey = {
 		notes: "笔记",
 		outcomesPerHour: "产出/小时",
 	},
-	topMaterials: {
-		title: "重点母文档",
-		active: "活跃 {count}",
-		extracts: "摘录 {count}",
-		cards: "制卡 {count}",
-		notes: "笔记 {count}",
-	},
 };
 
 const enIrAnalytics: TranslationKey = {
@@ -1100,13 +1105,6 @@ const enIrAnalytics: TranslationKey = {
 		notes: "Notes",
 		outcomesPerHour: "Outcomes/hour",
 	},
-	topMaterials: {
-		title: "Top parent documents",
-		active: "Active {count}",
-		extracts: "Extracts {count}",
-		cards: "Cards {count}",
-		notes: "Notes {count}",
-	},
 };
 
 const zhIrPriority: TranslationKey = {
@@ -1216,7 +1214,7 @@ const zhIrCommands: TranslationKey = {
 	addToIr: "添加到增量阅读",
 	canvasNodeNoContent: "当前节点暂无可用内容",
 	noDecksAvailable: "暂无可用增量阅读专题",
-	premiumBlockedMessage: "增量阅读是高级功能，请激活许可证后使用",
+	premiumBlockedMessage: "此功能需要高级支持，请激活授权后使用",
 };
 
 const enIrCommands: TranslationKey = {
@@ -1236,7 +1234,7 @@ const enIrCommands: TranslationKey = {
 	canvasNodeNoContent: "This node has no usable content",
 	noDecksAvailable: "No incremental reading topics available",
 	premiumBlockedMessage:
-		"Incremental reading is a premium feature. Activate your license to use it.",
+		"This feature requires Advanced support. Activate a license to use it.",
 };
 
 const zhIrViews: TranslationKey = {
@@ -1257,6 +1255,10 @@ const zhIrViews: TranslationKey = {
 	},
 	workbench: {
 		paragraphSuffix: "段落阅读",
+		roamModeSuffix: "随机漫游",
+		roamModeTitle: "随机漫游模式",
+		roamContextSuffix: "入口范围",
+		roamVaultSuffix: "全库",
 		defaultTitle: "增量阅读段落工作台",
 		loading: "正在加载段落阅读工作台...",
 		loadFailed: "段落阅读工作台加载失败",
@@ -1281,6 +1283,10 @@ const enIrViews: TranslationKey = {
 	},
 	workbench: {
 		paragraphSuffix: "Paragraph reading",
+		roamModeSuffix: "Random roam",
+		roamModeTitle: "Random roam mode",
+		roamContextSuffix: "Entry scope",
+		roamVaultSuffix: "Vault",
 		defaultTitle: "Incremental reading paragraph workbench",
 		loading: "Loading paragraph reading workbench...",
 		loadFailed: "Failed to load paragraph reading workbench",
@@ -1376,13 +1382,12 @@ const zhIrMain: TranslationKey = {
 		readingPointFilePrefix: "阅读点",
 	},
 	epubReader: {
-		displayName: "Weave EPUB 阅读器",
+		displayName: "Weave Reader",
 		unavailableFailed:
 			"{displayName}（{pluginId}）已在社区插件中启用，但当前未能成功加载。请打开开发者控制台查看报错，或在社区插件列表中关闭后重新启用该插件。",
 		unavailableDisabled:
 			"{displayName}（{pluginId}）已安装但未启用。请在 Obsidian 设置 → 社区插件中启用。",
-		unavailableMissing:
-			"未检测到 {displayName}（{pluginId}）。请在 Obsidian 设置 → 社区插件中安装并启用。",
+		unavailableMissing: "请安装 {displayName} 插件",
 		unavailableOutdated:
 			"已检测到 {displayName}（{pluginId}），但当前版本缺少导入目录所需的接口。请更新阅读器插件到最新版本后重试。",
 	},
@@ -1413,13 +1418,12 @@ const enIrMain: TranslationKey = {
 		readingPointFilePrefix: "Reading point",
 	},
 	epubReader: {
-		displayName: "Weave EPUB Reader",
+		displayName: "Weave Reader",
 		unavailableFailed:
 			"{displayName} ({pluginId}) is enabled in Community plugins but failed to load. Check the developer console for errors, or disable and re-enable the plugin.",
 		unavailableDisabled:
 			"{displayName} ({pluginId}) is installed but disabled. Enable it under Settings → Community plugins.",
-		unavailableMissing:
-			"{displayName} ({pluginId}) was not found. Install and enable it under Settings → Community plugins.",
+		unavailableMissing: "Please install the {displayName} plugin",
 		unavailableOutdated:
 			"{displayName} ({pluginId}) is installed, but this version is missing the catalog import API. Update the EPUB reader plugin and try again.",
 	},
@@ -1967,6 +1971,7 @@ const zhIrAddTarget: TranslationKey = {
 		readingPointName: "阅读点名称",
 		topic: "所属专题",
 		parentReadingPoint: "父阅读点",
+		priority: "优先级",
 		firstReadDay: "首次阅读日",
 	},
 	actions: {
@@ -1992,10 +1997,16 @@ const zhIrAddTarget: TranslationKey = {
 		titleConfirm: "请确认阅读点名称。",
 		topicIntro: "选择该阅读点要加入的增量阅读专题。",
 		parentIntro: "可选：挂到已有父阅读点下，便于按文档拆分与统计完成度。",
+		priorityExplainer:
+			"影响队列中的相对重要性；越高越容易出现在今日阅读流靠前位置。",
 		scheduleExplainer: "只安排第一次何时读；读完后由算法自动排下次复习。",
 		customDayLoad: "已排 {itemCount} 项 · 约 {minutes} 分钟",
 		scheduleLoading: "正在计算推荐日期…",
 		scheduleFallback: "未能计算推荐日期，请改选「我选日期」。",
+	},
+	priority: {
+		ariaLabel: "阅读点优先级",
+		sliderAriaLabel: "连续优先级 0 到 10",
 	},
 	meta: {
 		pdfBatchCount: "{count} 个 PDF 阅读点",
@@ -2086,6 +2097,7 @@ const enIrAddTarget: TranslationKey = {
 		readingPointName: "Reading point name",
 		topic: "Topic",
 		parentReadingPoint: "Parent reading point",
+		priority: "Priority",
 		firstReadDay: "First read day",
 	},
 	actions: {
@@ -2112,12 +2124,18 @@ const enIrAddTarget: TranslationKey = {
 		topicIntro: "Choose the incremental reading topic for this reading point.",
 		parentIntro:
 			"Optional: attach under an existing parent for document splits and progress.",
+		priorityExplainer:
+			"Affects relative importance in the queue; higher values surface earlier in today’s flow.",
 		scheduleExplainer:
 			"Schedules only the first read; the algorithm plans later reviews after you finish.",
 		customDayLoad: "{itemCount} item(s) scheduled · ~{minutes} min",
 		scheduleLoading: "Calculating recommended date…",
 		scheduleFallback:
 			"Could not compute a recommendation. Switch to “Pick date”.",
+	},
+	priority: {
+		ariaLabel: "Reading point priority",
+		sliderAriaLabel: "Continuous priority from 0 to 10",
 	},
 	meta: {
 		pdfBatchCount: "{count} PDF reading point(s)",

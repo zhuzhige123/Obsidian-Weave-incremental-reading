@@ -3,6 +3,7 @@ import {
 	isIRDeckGhostPointSnapshot,
 	shouldExcludeScheduleItemBySource,
 } from "../../utils/ir-internal-data-path";
+import { getChunkTopicIds, getTaskTopicId } from "../../utils/ir-topic-compat";
 import { logger } from "../../utils/logger";
 import { getIrEpubStorageService } from "../epub-integration/ir-epub-storage-access";
 import { filterScheduleItemsForCalendarDate } from "./IRCalendarCommittedDueMaterials";
@@ -13,6 +14,7 @@ import {
 	buildScheduleItemFromPdfTask,
 	type ScheduleItem,
 } from "./IRCalendarScheduleItem";
+import { recordSnapshotRead } from "./IRColdStartMetrics";
 import { scheduleIRDeckGhostPointCleanup } from "./IRDeckGhostPointCleanup";
 import { getSharedIRDueDateIndexService } from "./IRDueDateIndexService";
 import {
@@ -23,6 +25,7 @@ import {
 } from "./IRLegacyTaskCompatAdapter";
 import { getSharedIRPointStorageService } from "./IRPointStorageService";
 import { getSharedIRScheduleIndexService } from "./IRScheduleIndexService";
+import { scheduleSourcesFromLeanEntries } from "./IRScheduleLeanIndex";
 import { mergeDayQueueItemsById } from "./IRCalendarDayQueueMerge";
 import { assembleScheduleItemsForDailyQueue } from "./IRScheduleItemSort";
 
@@ -125,6 +128,52 @@ function matchesDeckFilter(
 }
 
 /**
+ * 将全库 due id 收窄到指定专题（靠 warm lean 的 deckId）。
+ * 无 warm lean 时返回空数组：专题视图不得用全库 due 做对齐，否则热力/pending 被全库钉死。
+ */
+async function scopeDueIdsToDeck(
+	app: App,
+	dueIds: string[],
+	deckIds: Set<string> | null,
+): Promise<string[]> {
+	if (!deckIds) {
+		return dueIds;
+	}
+	const scheduleIndex = getSharedIRScheduleIndexService(app);
+	const leanEntries = await scheduleIndex.peekWarmLeanEntries();
+	const deckById = new Map<string, string>();
+	if (leanEntries && leanEntries.length > 0) {
+		for (const entry of leanEntries) {
+			const id = String(entry.id || "").trim();
+			const deckId = String(entry.deckId || "").trim();
+			if (id && deckId) {
+				deckById.set(id, deckId);
+			}
+		}
+	} else {
+		const warm = await scheduleIndex.peekWarmScheduleSources();
+		for (const chunk of warm?.chunks || []) {
+			const id = String(chunk.chunkId || "").trim();
+			const deckId = String(getChunkTopicIds(chunk)[0] || "").trim();
+			if (id && deckId) {
+				deckById.set(id, deckId);
+			}
+		}
+		for (const task of [...(warm?.pdfTasks || []), ...(warm?.epubTasks || [])]) {
+			const id = String(task.id || "").trim();
+			const deckId = String(getTaskTopicId(task) || "").trim();
+			if (id && deckId) {
+				deckById.set(id, deckId);
+			}
+		}
+	}
+	return dueIds.filter((id) => {
+		const deckId = deckById.get(String(id || "").trim());
+		return Boolean(deckId && deckIds.has(deckId));
+	});
+}
+
+/**
  * 从 due 倒排索引 O(k) 装配优先日列表，不经 PlanGenerator / 全库 lean 重算。
  * 用于投影壳缺失或不完整时补洞，落实「完成时已写入 nextRepDate，打开只需加载」。
  */
@@ -180,7 +229,16 @@ export async function hydratePriorityDatesFromDueIndex(
 		}
 	};
 
-	const warmSources = await scheduleIndex.peekWarmScheduleSources();
+	// 优先瘦索引 stubs：O(N) 内存映射，禁止首屏 getScheduleSources。
+	const leanEntries = await scheduleIndex.peekWarmLeanEntries();
+	const warmSources =
+		leanEntries && leanEntries.length > 0
+			? scheduleSourcesFromLeanEntries(leanEntries, {
+					scheduleFingerprint: "",
+					generatedAt: Date.now(),
+					fromCache: true,
+				})
+			: await scheduleIndex.peekWarmScheduleSources();
 	const chunksById = new Map(
 		(warmSources?.chunks || []).map((chunk) => [
 			String(chunk.chunkId || "").trim(),
@@ -231,6 +289,7 @@ export async function hydratePriorityDatesFromDueIndex(
 		} else {
 			try {
 				await pointStorage.initialize();
+				recordSnapshotRead(1);
 				const snapshot = await pointStorage.getPointSnapshotById(normalizedId);
 				if (snapshot) {
 					if (isIRDeckGhostPointSnapshot(snapshot)) {
@@ -291,10 +350,18 @@ export async function hydratePriorityDatesFromDueIndex(
 		}
 
 		const resolvedItems: ScheduleItem[] = [];
+		let resolveCount = 0;
 		for (const id of idOrder) {
 			const item = await resolveItem(id);
 			if (item) {
 				resolvedItems.push(item);
+			}
+			resolveCount += 1;
+			// 定向读盘时让出主线程，避免数百 overdue 堵死 UI。
+			if (allowPointSnapshotFallback && resolveCount % 8 === 0) {
+				await new Promise<void>((resolve) => {
+					window.setTimeout(resolve, 0);
+				});
 			}
 		}
 		// 过去日：开放逾期只属于今天，不得因 due 倒排再挂回承诺日。
@@ -379,10 +446,12 @@ export async function mergeDueIndexIntoPriorityProjection(
 	const daySummaries = new Map(input.daySummaries);
 	const filledDateKeys: string[] = [];
 	const needsFill: string[] = [];
+	const deckIdSet = normalizeDeckIdSet(input.deckIds);
 
 	for (const dateKey of dateKeys) {
 		const existing = materialsByDate.get(dateKey) || [];
-		const dueIds = await dueIndex.getCalendarDuePointIdsForDate(dateKey);
+		const dueIdsRaw = await dueIndex.getCalendarDuePointIdsForDate(dateKey);
+		const dueIds = await scopeDueIdsToDeck(app, dueIdsRaw, deckIdSet);
 		const completedIds = input.completedIdsByDate?.[dateKey] || [];
 		const completedIdSet = new Set(
 			completedIds.map((id) => String(id || "").trim()).filter(Boolean),
@@ -396,24 +465,36 @@ export async function mergeDueIndexIntoPriorityProjection(
 					completedIdSet,
 				)
 			: existing;
+		// 专题视图：只拿本专题行做 due 对齐，禁止用全库队列 vs 全库 due 误判「已齐」。
+		const existingForAlign = deckIdSet
+			? existingScoped.filter((item) => matchesDeckFilter(item, deckIdSet))
+			: existingScoped;
 
 		// 过去日先剥离误挂的开放逾期，避免仅靠 hydrate 才能纠正。
 		if (isPastDay && existingScoped.length !== existing.length) {
 			materialsByDate.set(dateKey, existingScoped);
-			daySummaries.set(dateKey, { totalCount: existingScoped.length });
+			daySummaries.set(
+				dateKey,
+				{
+					totalCount: deckIdSet
+						? existingScoped.filter((item) => matchesDeckFilter(item, deckIdSet))
+								.length
+						: existingScoped.length,
+				},
+			);
 			filledDateKeys.push(dateKey);
 		}
 
 		if (
 			dueIds.length === 0 &&
-			areDayMaterialIdsAlignedWithDue(existingScoped, dueIds, completedIds, {
+			areDayMaterialIdsAlignedWithDue(existingForAlign, dueIds, completedIds, {
 				requireAllDueIds: !isPastDay,
 			})
 		) {
 			continue;
 		}
 		if (
-			!areDayMaterialIdsAlignedWithDue(existingScoped, dueIds, completedIds, {
+			!areDayMaterialIdsAlignedWithDue(existingForAlign, dueIds, completedIds, {
 				requireAllDueIds: !isPastDay,
 			})
 		) {
@@ -439,7 +520,8 @@ export async function mergeDueIndexIntoPriorityProjection(
 
 	for (const dateKey of needsFill) {
 		const items = hydrated.materialsByDate.get(dateKey) || [];
-		const dueIds = await dueIndex.getCalendarDuePointIdsForDate(dateKey);
+		const dueIdsRaw = await dueIndex.getCalendarDuePointIdsForDate(dateKey);
+		const dueIds = await scopeDueIdsToDeck(app, dueIdsRaw, deckIdSet);
 		const existing = materialsByDate.get(dateKey) || [];
 		const completedIds = input.completedIdsByDate?.[dateKey] || [];
 		const completedIdSet = new Set(
@@ -455,6 +537,12 @@ export async function mergeDueIndexIntoPriorityProjection(
 				if (!filledDateKeys.includes(dateKey)) {
 					filledDateKeys.push(dateKey);
 				}
+			} else if (deckIdSet) {
+				// 专题无 due：只更新专题摘要，不清空其它专题队列。
+				daySummaries.set(dateKey, { totalCount: 0 });
+				if (!filledDateKeys.includes(dateKey)) {
+					filledDateKeys.push(dateKey);
+				}
 			}
 			continue;
 		}
@@ -464,6 +552,7 @@ export async function mergeDueIndexIntoPriorityProjection(
 
 		// warm-only hydrate 常漏解析部分 due id：若 existing 仍持有这些 id，按 id 合并而非整日替换。
 		// 过去日禁止把「展示日≠该日」的开放逾期从 existing 合并回来。
+		// 专题过滤时始终按 id 合并进全库队列，禁止用专题子集整日替换掉其它专题。
 		const hydratedIds = new Set(
 			items.map((item) => String(item.id || "").trim()).filter(Boolean),
 		);
@@ -482,19 +571,23 @@ export async function mergeDueIndexIntoPriorityProjection(
 			const id = String(item.id || "").trim();
 			return Boolean(id && dueIdSet.has(id) && !hydratedIds.has(id));
 		});
-		const nextItems = existingPreservesMissedDue
-			? assembleScheduleItemsForDailyQueue(
-					mergeDayQueueItemsById(existingEligible, items),
-					dateKey,
-					{
-						completedIds,
-						completedIdOrder: completedIds,
-					},
-			  )
-			: items;
+		const nextItems =
+			deckIdSet || existingPreservesMissedDue
+				? assembleScheduleItemsForDailyQueue(
+						mergeDayQueueItemsById(existingEligible, items),
+						dateKey,
+						{
+							completedIds,
+							completedIdOrder: completedIds,
+						},
+				  )
+				: items;
 
 		materialsByDate.set(dateKey, nextItems);
-		daySummaries.set(dateKey, { totalCount: nextItems.length });
+		const summaryCount = deckIdSet
+			? nextItems.filter((item) => matchesDeckFilter(item, deckIdSet)).length
+			: nextItems.length;
+		daySummaries.set(dateKey, { totalCount: summaryCount });
 		if (!filledDateKeys.includes(dateKey)) {
 			filledDateKeys.push(dateKey);
 		}

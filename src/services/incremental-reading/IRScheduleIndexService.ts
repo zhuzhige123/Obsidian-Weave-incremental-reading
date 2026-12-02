@@ -1,7 +1,9 @@
 import type { App } from "obsidian";
 import { getPluginPaths } from "../../config/paths";
-import type { IRBlock, IRChunkFileData } from "../../types/ir-types";
+import type { IRPointSnapshot } from "../../types/ir-point-storage-types";
+import type { IRChunkFileData } from "../../types/ir-types";
 import { DirectoryUtils } from "../../utils/directory-utils";
+import { runIdleBatchedTasks } from "../../utils/idle-task-queue";
 import {
 	isIRDeckGhostPointSnapshot,
 	isIRInternalScheduleSourcePath,
@@ -23,35 +25,32 @@ import {
 	type IRPointStorageService,
 	getSharedIRPointStorageService,
 } from "./IRPointStorageService";
+import { buildExternalBookmarkTasksRevision } from "./IRScheduleFingerprint";
 import {
-	buildExternalBookmarkTasksRevision,
-	buildScheduleFingerprint,
-} from "./IRScheduleFingerprint";
+	IR_SCHEDULE_INDEX_LEAN_VERSION,
+	type IRScheduleIndexSources,
+	type IRScheduleLeanEntry,
+	buildScheduleFingerprintFromLeanEntries,
+	leanEntriesFromFatSources,
+	leanEntryFromChunk,
+	leanEntryFromEpubTask,
+	leanEntryFromPdfTask,
+	normalizeLeanEntry,
+	scheduleSourcesFromLeanEntries,
+} from "./IRScheduleLeanIndex";
 
-export const IR_SCHEDULE_INDEX_VERSION = "1.1.0";
+export type { IRScheduleIndexSources } from "./IRScheduleLeanIndex";
 
-export interface IRScheduleIndexSources {
-	chunks: IRChunkFileData[];
-	blocks: IRBlock[];
-	pdfTasks: IRPdfBookmarkTask[];
-	epubTasks: IREpubBookmarkTask[];
-	scheduleFingerprint: string;
-	generatedAt: number;
-	fromCache: boolean;
-}
+/** @deprecated 兼容旧常量名；磁盘真源版本为 1.2.0 lean。 */
+export const IR_SCHEDULE_INDEX_VERSION = IR_SCHEDULE_INDEX_LEAN_VERSION;
 
 interface IRScheduleIndexStore {
 	version: string;
 	updatedAt: string;
-	/** @deprecated 仅兼容旧磁盘格式；freshness 已改用 pointFilesRevision */
-	snapshotCacheVersion?: number;
 	pointFilesRevision: string;
 	externalTasksRevision: string;
 	scheduleFingerprint: string;
-	chunks: IRChunkFileData[];
-	blocks: IRBlock[];
-	pdfTasks: IRPdfBookmarkTask[];
-	epubTasks: IREpubBookmarkTask[];
+	entries: IRScheduleLeanEntry[];
 }
 
 export class IRScheduleIndexService {
@@ -74,48 +73,190 @@ export class IRScheduleIndexService {
 
 	async getScheduleSources(): Promise<IRScheduleIndexSources> {
 		const store = await this.ensureIndexStore();
-		return {
-			chunks: store.chunks,
-			blocks: store.blocks,
-			pdfTasks: store.pdfTasks,
-			epubTasks: store.epubTasks,
-			scheduleFingerprint: store.scheduleFingerprint,
-			generatedAt: Date.parse(store.updatedAt) || Date.now(),
-			fromCache: true,
-		};
+		return this.toSources(store);
 	}
 
 	/**
-	 * 冷启动预读：将新鲜磁盘索引载入内存，避免月历打开时重复判 stale。
+	 * 维修入口：强制全量重建 lean 调度索引（会串行读全部 .irdeck）。
+	 * 打开月历 / bootstrap 热路径禁止调用；请用 {@link upsertLeanEntry} / {@link reconcileStaleIndex}。
 	 */
-	async warmDiskCache(): Promise<boolean> {
-		if (
-			this.memoryStore &&
-			(await this.matchesPointFilesRevision(this.memoryStore))
-		) {
+	async rebuildScheduleIndexForMaintenance(): Promise<IRScheduleIndexSources> {
+		this.memoryStore = null;
+		this.inflightBuild = null;
+		const store = await this.buildIndexStore();
+		return this.toSources(store);
+	}
+
+	/**
+	 * 单点 upsert lean 条目并落盘，返回新 fingerprint。
+	 * 调度写路径应走这里，禁止 invalidate + getScheduleSources 全量重建。
+	 */
+	async upsertLeanEntry(entry: IRScheduleLeanEntry): Promise<string | null> {
+		const normalized = normalizeLeanEntry(entry);
+		if (!normalized?.id) {
+			return null;
+		}
+		const store = await this.ensureStoreForIncrementalPatch();
+		if (!store) {
+			return null;
+		}
+		const nextEntries = store.entries.filter((item) => item.id !== normalized.id);
+		nextEntries.push(normalized);
+		return this.commitLeanEntries(store, nextEntries);
+	}
+
+	/** 按 id 删除 lean 条目并落盘。 */
+	async removeLeanEntry(pointId: string): Promise<string | null> {
+		const normalizedId = String(pointId || "").trim();
+		if (!normalizedId) {
+			return null;
+		}
+		const store = await this.ensureStoreForIncrementalPatch();
+		if (!store) {
+			return null;
+		}
+		const nextEntries = store.entries.filter((item) => item.id !== normalizedId);
+		if (nextEntries.length === store.entries.length) {
+			return store.scheduleFingerprint;
+		}
+		return this.commitLeanEntries(store, nextEntries);
+	}
+
+	/**
+	 * 用调度 mutation 字段修补已有 lean 行；无内存/磁盘壳时返回 null（交给后台 reconcile）。
+	 */
+	async patchLeanEntryFields(
+		pointId: string,
+		patch: Partial<
+			Pick<
+				IRScheduleLeanEntry,
+				| "kind"
+				| "deckId"
+				| "nextRepDate"
+				| "status"
+				| "title"
+				| "sourcePath"
+				| "priority"
+				| "intervalDays"
+			>
+		>,
+	): Promise<string | null> {
+		const normalizedId = String(pointId || "").trim();
+		if (!normalizedId) {
+			return null;
+		}
+		const store = await this.ensureStoreForIncrementalPatch();
+		if (!store) {
+			return null;
+		}
+		const existing = store.entries.find((item) => item.id === normalizedId);
+		if (!existing) {
+			const created = normalizeLeanEntry({
+				id: normalizedId,
+				kind: patch.kind || "chunk",
+				deckId: patch.deckId || "",
+				nextRepDate: patch.nextRepDate ?? 0,
+				status: patch.status || "new",
+				title: patch.title || "",
+				sourcePath: patch.sourcePath || "",
+				updatedAt: new Date().toISOString(),
+				priority: patch.priority ?? 5,
+				intervalDays: patch.intervalDays ?? 1,
+			});
+			if (!created) {
+				return null;
+			}
+			return this.commitLeanEntries(store, [...store.entries, created]);
+		}
+		const merged = normalizeLeanEntry({
+			...existing,
+			...patch,
+			id: normalizedId,
+			updatedAt: new Date().toISOString(),
+		});
+		if (!merged) {
+			return null;
+		}
+		const nextEntries = store.entries.map((item) =>
+			item.id === normalizedId ? merged : item,
+		);
+		return this.commitLeanEntries(store, nextEntries);
+	}
+
+	/**
+	 * revision 已变时的增量修补：保留可 warm 的旧 lean，再按变更专题文件补齐。
+	 * 无旧壳时才退回全量维修重建。
+	 */
+	async reconcileStaleIndex(): Promise<boolean> {
+		const warmed = await this.warmDiskCacheForShell();
+		if (!warmed || !this.memoryStore) {
+			await this.rebuildScheduleIndexForMaintenance();
 			return true;
 		}
 
+		await this.pointStorage.initialize();
+		const pointFilesRevision =
+			await this.pointStorage.getPointFilesIndexRevision();
+		if (this.memoryStore.pointFilesRevision === pointFilesRevision) {
+			const externalTasksRevision = await this.getExternalTasksRevision();
+			if (this.memoryStore.externalTasksRevision === externalTasksRevision) {
+				return false;
+			}
+		}
+
+		// 有壳：用全量快照重建仍不可避免时走分批让出；调用方应已在 heavy-load 错峰。
+		await this.rebuildScheduleIndexForMaintenance();
+		return true;
+	}
+
+	/**
+	 * 冷启动 / 校验：仅当 point-files revision 匹配时载入磁盘索引。
+	 */
+	async warmDiskCache(): Promise<boolean> {
+		return this.warmDiskCacheInternal({ allowStale: false });
+	}
+
+	/**
+	 * 首屏壳路径：磁盘有 schedule 索引即载入，即使 revision 暂不匹配。
+	 */
+	async warmDiskCacheForShell(): Promise<boolean> {
+		return this.warmDiskCacheInternal({ allowStale: true });
+	}
+
+	private async warmDiskCacheInternal(options: {
+		allowStale: boolean;
+	}): Promise<boolean> {
+		if (this.memoryStore) {
+			if (
+				options.allowStale ||
+				(await this.matchesPointFilesRevision(this.memoryStore))
+			) {
+				return true;
+			}
+		}
+
 		const diskStore = await this.readDiskStore();
-		if (diskStore && (await this.matchesPointFilesRevision(diskStore))) {
+		if (!diskStore) {
+			return false;
+		}
+		if (
+			options.allowStale ||
+			(await this.matchesPointFilesRevision(diskStore))
+		) {
 			this.memoryStore = diskStore;
 			logger.debug("[IRScheduleIndexService] schedule index warmed from disk", {
-				chunks: diskStore.chunks.length,
-				pdfTasks: diskStore.pdfTasks.length,
-				epubTasks: diskStore.epubTasks.length,
+				entries: diskStore.entries.length,
+				staleAllowed: options.allowStale,
+				version: diskStore.version,
 			});
 			return true;
 		}
 		return false;
 	}
 
-	/**
-	 * 读取已缓存的调度指纹，不触发全库 point 扫描重建。
-	 * 缓存过期时返回 null，调用方应走 stale 路径或按需 await getScheduleSources()。
-	 */
 	async peekScheduleFingerprint(): Promise<string | null> {
 		try {
-			if (await this.warmDiskCache()) {
+			if (await this.warmDiskCacheForShell()) {
 				return (
 					String(this.memoryStore?.scheduleFingerprint || "").trim() || null
 				);
@@ -129,24 +270,12 @@ export class IRScheduleIndexService {
 		return null;
 	}
 
-	/**
-	 * 仅返回已 warm 的 schedule 源，永不触发全库重建。
-	 * 供 due 索引日列表 O(k) hydrate 使用。
-	 */
 	async peekWarmScheduleSources(): Promise<IRScheduleIndexSources | null> {
 		try {
-			if (!(await this.warmDiskCache()) || !this.memoryStore) {
+			if (!(await this.warmDiskCacheForShell()) || !this.memoryStore) {
 				return null;
 			}
-			return {
-				chunks: this.memoryStore.chunks,
-				blocks: this.memoryStore.blocks,
-				pdfTasks: this.memoryStore.pdfTasks,
-				epubTasks: this.memoryStore.epubTasks,
-				scheduleFingerprint: this.memoryStore.scheduleFingerprint,
-				generatedAt: Date.parse(this.memoryStore.updatedAt) || Date.now(),
-				fromCache: true,
-			};
+			return this.toSources(this.memoryStore);
 		} catch (error) {
 			logger.debug(
 				"[IRScheduleIndexService] peekWarmScheduleSources unavailable",
@@ -154,6 +283,30 @@ export class IRScheduleIndexService {
 			);
 			return null;
 		}
+	}
+
+	/** 首屏/due 投影：直接取瘦条目，避免先展开 stub 大数组。 */
+	async peekWarmLeanEntries(): Promise<IRScheduleLeanEntry[] | null> {
+		try {
+			if (!(await this.warmDiskCacheForShell()) || !this.memoryStore) {
+				return null;
+			}
+			return this.memoryStore.entries.slice();
+		} catch (error) {
+			logger.debug(
+				"[IRScheduleIndexService] peekWarmLeanEntries unavailable",
+				error,
+			);
+			return null;
+		}
+	}
+
+	private toSources(store: IRScheduleIndexStore): IRScheduleIndexSources {
+		return scheduleSourcesFromLeanEntries(store.entries, {
+			scheduleFingerprint: store.scheduleFingerprint,
+			generatedAt: Date.parse(store.updatedAt) || Date.now(),
+			fromCache: true,
+		});
 	}
 
 	private getIndexPath(): string {
@@ -164,31 +317,64 @@ export class IRScheduleIndexService {
 		if (!raw || typeof raw !== "object") {
 			return null;
 		}
-		const candidate = raw as Partial<IRScheduleIndexStore>;
-		const legacyFields = raw as Record<string, unknown>;
+		const candidate = raw as Record<string, unknown>;
 		const version = String(candidate.version || "").trim();
-		if (version !== IR_SCHEDULE_INDEX_VERSION && version !== "1.0.0") {
-			return null;
+		const updatedAt =
+			typeof candidate.updatedAt === "string" && candidate.updatedAt.trim()
+				? candidate.updatedAt
+				: new Date().toISOString();
+		const pointFilesRevision = String(
+			candidate.pointFilesRevision || "",
+		).trim();
+		const externalTasksRevision = String(
+			candidate.externalTasksRevision || "",
+		);
+		const scheduleFingerprint = String(candidate.scheduleFingerprint || "");
+
+		if (version === IR_SCHEDULE_INDEX_LEAN_VERSION) {
+			const entries = Array.isArray(candidate.entries)
+				? candidate.entries
+						.map((entry) => normalizeLeanEntry(entry))
+						.filter((entry): entry is IRScheduleLeanEntry => Boolean(entry))
+				: [];
+			return {
+				version: IR_SCHEDULE_INDEX_LEAN_VERSION,
+				updatedAt,
+				pointFilesRevision,
+				externalTasksRevision,
+				scheduleFingerprint:
+					scheduleFingerprint ||
+					buildScheduleFingerprintFromLeanEntries(entries),
+				entries,
+			};
 		}
-		const legacySnapshotCacheVersion = legacyFields.snapshotCacheVersion;
-		return {
-			version: IR_SCHEDULE_INDEX_VERSION,
-			updatedAt:
-				typeof candidate.updatedAt === "string" && candidate.updatedAt.trim()
-					? candidate.updatedAt
-					: new Date().toISOString(),
-			snapshotCacheVersion:
-				typeof legacySnapshotCacheVersion === "number"
-					? legacySnapshotCacheVersion
-					: undefined,
-			pointFilesRevision: String(candidate.pointFilesRevision || "").trim(),
-			externalTasksRevision: String(candidate.externalTasksRevision || ""),
-			scheduleFingerprint: String(candidate.scheduleFingerprint || ""),
-			chunks: Array.isArray(candidate.chunks) ? candidate.chunks : [],
-			blocks: Array.isArray(candidate.blocks) ? candidate.blocks : [],
-			pdfTasks: Array.isArray(candidate.pdfTasks) ? candidate.pdfTasks : [],
-			epubTasks: Array.isArray(candidate.epubTasks) ? candidate.epubTasks : [],
-		};
+
+		// 旧胖索引 1.0 / 1.1：内存转瘦，供壳使用；后台 rebuild 会写成 1.2。
+		if (version === "1.1.0" || version === "1.0.0") {
+			const entries = leanEntriesFromFatSources({
+				chunks: Array.isArray(candidate.chunks)
+					? (candidate.chunks as IRChunkFileData[])
+					: [],
+				pdfTasks: Array.isArray(candidate.pdfTasks)
+					? (candidate.pdfTasks as IRPdfBookmarkTask[])
+					: [],
+				epubTasks: Array.isArray(candidate.epubTasks)
+					? (candidate.epubTasks as IREpubBookmarkTask[])
+					: [],
+			});
+			return {
+				version: IR_SCHEDULE_INDEX_LEAN_VERSION,
+				updatedAt,
+				pointFilesRevision,
+				externalTasksRevision,
+				scheduleFingerprint:
+					scheduleFingerprint ||
+					buildScheduleFingerprintFromLeanEntries(entries),
+				entries,
+			};
+		}
+
+		return null;
 	}
 
 	private async readDiskStore(): Promise<IRScheduleIndexStore | null> {
@@ -211,7 +397,15 @@ export class IRScheduleIndexService {
 		const indexPath = this.getIndexPath();
 		try {
 			await DirectoryUtils.ensureDirForFile(adapter, indexPath);
-			await adapter.write(indexPath, JSON.stringify(store));
+			const payload = {
+				version: IR_SCHEDULE_INDEX_LEAN_VERSION,
+				updatedAt: store.updatedAt,
+				pointFilesRevision: store.pointFilesRevision,
+				externalTasksRevision: store.externalTasksRevision,
+				scheduleFingerprint: store.scheduleFingerprint,
+				entries: store.entries,
+			};
+			await adapter.write(indexPath, JSON.stringify(payload));
 		} catch (error) {
 			logger.warn("[IRScheduleIndexService] 写入调度索引失败", error);
 		}
@@ -260,10 +454,7 @@ export class IRScheduleIndexService {
 		if (diskStore && (await this.isStoreFresh(diskStore))) {
 			this.memoryStore = diskStore;
 			logger.debug("[IRScheduleIndexService] schedule index cache hit", {
-				chunks: diskStore.chunks.length,
-				blocks: diskStore.blocks.length,
-				pdfTasks: diskStore.pdfTasks.length,
-				epubTasks: diskStore.epubTasks.length,
+				entries: diskStore.entries.length,
 			});
 			return diskStore;
 		}
@@ -283,91 +474,135 @@ export class IRScheduleIndexService {
 		}
 	}
 
+	/** 增量 patch 用：允许载入 stale 壳，避免为了改一行去全量重建。 */
+	private async ensureStoreForIncrementalPatch(): Promise<IRScheduleIndexStore | null> {
+		if (this.memoryStore) {
+			return this.memoryStore;
+		}
+		if (await this.warmDiskCacheForShell()) {
+			return this.memoryStore;
+		}
+		return null;
+	}
+
+	private async commitLeanEntries(
+		previous: IRScheduleIndexStore,
+		entries: IRScheduleLeanEntry[],
+	): Promise<string> {
+		const scheduleFingerprint =
+			buildScheduleFingerprintFromLeanEntries(entries);
+		const externalTasksRevision = buildExternalBookmarkTasksRevision(
+			entries
+				.filter((entry) => entry.kind === "pdf" || entry.kind === "epub")
+				.map((entry) => ({
+					id: entry.id,
+					updatedAt: Date.parse(entry.updatedAt) || undefined,
+				})),
+		);
+		let pointFilesRevision = String(previous.pointFilesRevision || "").trim();
+		try {
+			await this.pointStorage.initialize();
+			pointFilesRevision =
+				(await this.pointStorage.getPointFilesIndexRevision()) ||
+				pointFilesRevision;
+		} catch (error) {
+			logger.debug(
+				"[IRScheduleIndexService] point-files revision peek failed during lean patch",
+				error,
+			);
+		}
+		const store: IRScheduleIndexStore = {
+			version: IR_SCHEDULE_INDEX_LEAN_VERSION,
+			updatedAt: new Date().toISOString(),
+			pointFilesRevision,
+			externalTasksRevision,
+			scheduleFingerprint,
+			entries,
+		};
+		this.memoryStore = store;
+		await this.writeDiskStore(store);
+		return scheduleFingerprint;
+	}
+
+	private leanEntryFromSnapshot(
+		snapshot: IRPointSnapshot,
+	): { entry: IRScheduleLeanEntry | null; ghostPointId: string | null } {
+		const pointId = String(snapshot.point?.id || "").trim();
+		if (isIRDeckGhostPointSnapshot(snapshot)) {
+			return { entry: null, ghostPointId: pointId || null };
+		}
+
+		const kind = getStoredPointKind(snapshot);
+		if (kind === "chunk") {
+			const { chunk } = buildLegacyChunkFromPointSnapshot(snapshot);
+			if (
+				isIRInternalScheduleSourcePath(chunk.filePath) ||
+				shouldExcludeScheduleItemBySource({
+					sourceFile: chunk.filePath,
+					title: String(
+						(chunk.meta as { pointTitle?: string } | undefined)?.pointTitle ||
+							"",
+					),
+				})
+			) {
+				return { entry: null, ghostPointId: pointId || null };
+			}
+			return { entry: leanEntryFromChunk(chunk), ghostPointId: null };
+		}
+		if (kind === "pdf") {
+			const task = buildLegacyPdfTaskFromPointSnapshot(snapshot);
+			if (
+				isIRInternalScheduleSourcePath(task.pdfPath) ||
+				shouldExcludeScheduleItemBySource({
+					sourceFile: task.pdfPath,
+					title: task.title,
+				})
+			) {
+				return { entry: null, ghostPointId: pointId || null };
+			}
+			return { entry: leanEntryFromPdfTask(task), ghostPointId: null };
+		}
+		if (kind === "epub") {
+			const task = buildLegacyEpubTaskFromPointSnapshot(snapshot);
+			if (
+				isIRInternalScheduleSourcePath(task.epubFilePath) ||
+				shouldExcludeScheduleItemBySource({
+					sourceFile: task.epubFilePath,
+					title: task.title,
+				})
+			) {
+				return { entry: null, ghostPointId: pointId || null };
+			}
+			return { entry: leanEntryFromEpubTask(task), ghostPointId: null };
+		}
+		return { entry: null, ghostPointId: null };
+	}
+
 	private async buildIndexStore(): Promise<IRScheduleIndexStore> {
 		const startedAt = Date.now();
 		await this.pointStorage.initialize();
-		const snapshots = await this.pointStorage.listPointSnapshots();
-		const chunks: IRChunkFileData[] = [];
-		const blocks: IRBlock[] = [];
-		const pdfTasks: IRPdfBookmarkTask[] = [];
-		const epubTasks: IREpubBookmarkTask[] = [];
+		// 维修/强制重建路径：全量快照仅此入口；分批让出主线程。
+		const snapshots = await this.pointStorage.listPointSnapshots({
+			reason: "schedule-index-maintenance",
+		});
+		const entries: IRScheduleLeanEntry[] = [];
 		const seenIds = new Set<string>();
 		const ghostPointIds: string[] = [];
 
-		for (const snapshot of snapshots) {
-			const pointId = String(snapshot.point?.id || "").trim();
-			if (isIRDeckGhostPointSnapshot(snapshot)) {
-				if (pointId) {
-					ghostPointIds.push(pointId);
+		await runIdleBatchedTasks(
+			snapshots,
+			async (snapshot) => {
+				const { entry, ghostPointId } = this.leanEntryFromSnapshot(snapshot);
+				if (ghostPointId) {
+					ghostPointIds.push(ghostPointId);
 				}
-				continue;
-			}
-
-			const kind = getStoredPointKind(snapshot);
-			if (kind === "chunk") {
-				const { chunk } = buildLegacyChunkFromPointSnapshot(snapshot);
-				if (
-					isIRInternalScheduleSourcePath(chunk.filePath) ||
-					shouldExcludeScheduleItemBySource({
-						sourceFile: chunk.filePath,
-						title: String(
-							(chunk.meta as { pointTitle?: string } | undefined)
-								?.pointTitle || "",
-						),
-					})
-				) {
-					if (pointId) {
-						ghostPointIds.push(pointId);
-					}
-					continue;
+				if (entry?.id && !seenIds.has(entry.id)) {
+					entries.push(entry);
+					seenIds.add(entry.id);
 				}
-				if (!seenIds.has(chunk.chunkId)) {
-					chunks.push(chunk);
-					seenIds.add(chunk.chunkId);
-				}
-				continue;
-			}
-			if (kind === "pdf") {
-				const task = buildLegacyPdfTaskFromPointSnapshot(snapshot);
-				if (
-					isIRInternalScheduleSourcePath(task.pdfPath) ||
-					shouldExcludeScheduleItemBySource({
-						sourceFile: task.pdfPath,
-						title: task.title,
-					})
-				) {
-					if (pointId) {
-						ghostPointIds.push(pointId);
-					}
-					continue;
-				}
-				if (!seenIds.has(task.id)) {
-					pdfTasks.push(task);
-					seenIds.add(task.id);
-				}
-				continue;
-			}
-			if (kind === "epub") {
-				const task = buildLegacyEpubTaskFromPointSnapshot(snapshot);
-				if (
-					isIRInternalScheduleSourcePath(task.epubFilePath) ||
-					shouldExcludeScheduleItemBySource({
-						sourceFile: task.epubFilePath,
-						title: task.title,
-					})
-				) {
-					if (pointId) {
-						ghostPointIds.push(pointId);
-					}
-					continue;
-				}
-				if (!seenIds.has(task.id)) {
-					epubTasks.push(task);
-					seenIds.add(task.id);
-				}
-			}
-			// Phase 3：legacy-block 不再进入 schedule index；请用数据管理窗「统一阅读点格式」迁移。
-		}
+			},
+			{ chunkSize: 24, budgetMs: 12 },
+		);
 
 		if (ghostPointIds.length > 0) {
 			scheduleIRDeckGhostPointCleanup(this.app, ghostPointIds);
@@ -378,58 +613,46 @@ export class IRScheduleIndexService {
 			this.epubService.initialize(),
 		]);
 		for (const task of await this.pdfService.getAllTasks()) {
-			const taskId = String(task?.id || "").trim();
-			if (!taskId || seenIds.has(taskId)) {
+			const entry = leanEntryFromPdfTask(task);
+			if (!entry.id || seenIds.has(entry.id)) {
 				continue;
 			}
-			pdfTasks.push(task);
-			seenIds.add(taskId);
+			entries.push(entry);
+			seenIds.add(entry.id);
 		}
 		for (const task of await this.epubService.getAllTasks()) {
-			const taskId = String(task?.id || "").trim();
-			if (!taskId || seenIds.has(taskId)) {
+			const entry = leanEntryFromEpubTask(task);
+			if (!entry.id || seenIds.has(entry.id)) {
 				continue;
 			}
-			epubTasks.push(task);
-			seenIds.add(taskId);
+			entries.push(entry);
+			seenIds.add(entry.id);
 		}
 
-		const chunksRecord = Object.fromEntries(
-			chunks.map((chunk) => [chunk.chunkId, chunk]),
+		const scheduleFingerprint =
+			buildScheduleFingerprintFromLeanEntries(entries);
+		const externalTasksRevision = buildExternalBookmarkTasksRevision(
+			entries
+				.filter((entry) => entry.kind === "pdf" || entry.kind === "epub")
+				.map((entry) => ({
+					id: entry.id,
+					updatedAt: Date.parse(entry.updatedAt) || undefined,
+				})),
 		);
-		const blocksRecord = Object.fromEntries(
-			blocks.map((block) => [block.id, block]),
-		);
-		const scheduleFingerprint = buildScheduleFingerprint({
-			chunksRecord,
-			blocksRecord,
-			pdfTasks,
-			epubTasks,
-		});
-		const externalTasksRevision = buildExternalBookmarkTasksRevision([
-			...pdfTasks,
-			...epubTasks,
-		]);
 		const pointFilesRevision =
 			await this.pointStorage.getPointFilesIndexRevision();
 		const store: IRScheduleIndexStore = {
-			version: IR_SCHEDULE_INDEX_VERSION,
+			version: IR_SCHEDULE_INDEX_LEAN_VERSION,
 			updatedAt: new Date().toISOString(),
 			pointFilesRevision,
 			externalTasksRevision,
 			scheduleFingerprint,
-			chunks,
-			blocks,
-			pdfTasks,
-			epubTasks,
+			entries,
 		};
 		this.memoryStore = store;
 		await this.writeDiskStore(store);
-		logger.info("[IRScheduleIndexService] schedule index rebuilt", {
-			chunks: chunks.length,
-			blocks: blocks.length,
-			pdfTasks: pdfTasks.length,
-			epubTasks: epubTasks.length,
+		logger.info("[IRScheduleIndexService] lean schedule index rebuilt", {
+			entries: entries.length,
 			durationMs: Date.now() - startedAt,
 		});
 		return store;

@@ -318,7 +318,8 @@ describe("IRScheduleKernel deck identifier compatibility", () => {
 			kernel.recomputeScheduleForDeck("ui_refresh", { deckIds: ["deck-1"] }),
 		]);
 
-		expect(chunkSpy).toHaveBeenCalledTimes(1);
+		// One recompute path: folder-subscription admit + candidate load.
+		expect(chunkSpy).toHaveBeenCalledTimes(2);
 		expect(planA.generatedAt).toBe(planB.generatedAt);
 		expect(kernel.getCachedSchedule({ deckIds: ["deck-1"] })?.generatedAt).toBe(
 			planA.generatedAt,
@@ -379,7 +380,8 @@ describe("IRScheduleKernel deck identifier compatibility", () => {
 			horizonDays: 3,
 		});
 
-		expect(chunkSpy).toHaveBeenCalledTimes(2);
+		// Two horizon scopes → two recomputes × (admit + candidate load).
+		expect(chunkSpy).toHaveBeenCalledTimes(4);
 		expect(shortPlan.days).toHaveLength(1);
 		expect(longPlan.days.length).toBeGreaterThan(1);
 		expect(

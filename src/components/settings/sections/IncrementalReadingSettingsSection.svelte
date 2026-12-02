@@ -23,7 +23,10 @@
   import IRCoreSchedulingSettingsSection from './IRCoreSchedulingSettingsSection.svelte';
   import IRInterleaveSettingsSection from './IRInterleaveSettingsSection.svelte';
   import IRReadingTargetSettingsSection from './IRReadingTargetSettingsSection.svelte';
+  import IRParagraphWorkbenchRoamSettingsSection from './IRParagraphWorkbenchRoamSettingsSection.svelte';
+  import IRSchedulingLoadTuningSettingsSection from './IRSchedulingLoadTuningSettingsSection.svelte';
   import IRStrategySettingsSection from './IRStrategySettingsSection.svelte';
+  import { resolveParagraphWorkbenchDisplaySettings } from '../../../services/incremental-reading/paragraph-workbench/paragraph-reading-shell';
   import SettingsHelpModal from '../components/SettingsHelpModal.svelte';
   import { PremiumFeatureGuard, PREMIUM_FEATURES } from '../../../services/premium/PremiumFeatureGuard';
   import { Notice } from 'obsidian';
@@ -33,8 +36,17 @@
   } from '../../../services/incremental-reading/ir-tag-source-policy';
   import type { IRPremiumFeatureId } from '../../../services/premium/ir-premium-features';
   import { ensureIRPremiumFeature } from '../../../services/premium/ir-premium';
+  import { STANDALONE_IR_SETTINGS_NAVIGATE_EVENT } from '../standalone-ir-settings-search';
 
   let t = $derived($tr);
+
+  function openLicenseSettings(): void {
+    window.dispatchEvent(
+      new CustomEvent(STANDALONE_IR_SETTINGS_NAVIGATE_EVENT, {
+        detail: { tab: 'license' },
+      }),
+    );
+  }
 
   // importFolder 仅保留给旧导入/复制链路兼容使用，不再控制新正文 Markdown 默认目录。
 
@@ -49,12 +61,6 @@
       label: t('irSettings.autoSubscribeInitialScheduleScheduledLabel'),
       desc: t('irSettings.autoSubscribeInitialScheduleScheduledDesc')
     }
-  ]);
-  
-  // v3.0 调度策略选项
-  let STRATEGY_OPTIONS = $derived([
-    { id: 'processing', label: t('irSettings.strategyProcessingLabel'), desc: t('irSettings.strategyProcessingDesc') },
-    { id: 'reading-list', label: t('irSettings.strategyReadingListLabel'), desc: t('irSettings.strategyReadingListDesc') }
   ]);
   
   // v3.0 aging 强度选项
@@ -78,7 +84,7 @@
     autoSubscribeShowTitle?: boolean;
   }
 
-  type IRSettingsTabId = 'core-scheduling' | 'auto-subscribe' | 'advanced';
+  type IRSettingsTabId = 'general' | 'core-scheduling' | 'auto-subscribe' | 'advanced';
 
   let { plugin, showTabs = true, forcedTab, autoSubscribeShowTitle = true }: Props = $props();
   let settings = $state(untrack(() => plugin.settings));
@@ -149,6 +155,41 @@
     } catch (error) {
       logger.error('保存设置失败:', error);
     }
+  }
+
+  async function persistParagraphWorkbenchSettings(
+    next: ReturnType<typeof resolveParagraphWorkbenchDisplaySettings>,
+  ) {
+    settingsEditor.updateIncrementalReading((incrementalReading) => {
+      incrementalReading.paragraphWorkbench = { ...next };
+    });
+    settings = {
+      ...settings,
+      incrementalReading: {
+        ...(settings.incrementalReading as IncrementalReadingSettings),
+        paragraphWorkbench: { ...next },
+      },
+    };
+    await saveSettings();
+  }
+
+  async function handleParagraphRoamFoldersChange(next: {
+    includeFolders: string[];
+    excludeFolders: string[];
+  }) {
+    if (!ensurePremiumFeature(PREMIUM_FEATURES.PARAGRAPH_ROAM_SETTINGS)) {
+      return;
+    }
+    const current = resolveParagraphWorkbenchDisplaySettings(
+      settings.incrementalReading?.paragraphWorkbench,
+    );
+    await persistParagraphWorkbenchSettings({
+      ...current,
+      roam: {
+        includeFolders: [...next.includeFolders],
+        excludeFolders: [...next.excludeFolders],
+      },
+    });
   }
 
   async function loadSubscriptionDeckOptions() {
@@ -369,20 +410,6 @@
     }
   }
 
-  // ============================================
-  // v3.0 调度策略处理函数
-  // ============================================
-
-  function handleStrategyDropdownChange(value: string) {
-    if (!ensurePremiumFeature(PREMIUM_FEATURES.SCHEDULING_STRATEGY_SETTINGS)) {
-      return;
-    }
-    settingsEditor.updateIncrementalReading((incrementalReading) => {
-      incrementalReading.scheduleStrategy = value as 'processing' | 'reading-list';
-    });
-    void saveSettings();
-  }
-
   // 处理每日时间预算变更（主闸门：今日队列 / 订阅放出共用）
   function handleTimeBudgetChange(value: number) {
     if (!Number.isNaN(value) && value >= 10 && value <= 120) {
@@ -550,18 +577,8 @@
   {/if}
 
   <div class="incremental-reading-tab-panel" id={`ir-settings-panel-${visibleTab}`}>
-    {#if visibleTab === 'core-scheduling'}
+    {#if visibleTab === 'general'}
       <div class="incremental-reading-tab-content">
-        <IRCoreSchedulingSettingsSection
-          {settings}
-          {handleTimeBudgetChange}
-          {handleDailyReadingPointCapChange}
-          {handleLearnAheadDaysChange}
-          {handleIntervalFactorChange}
-          {handleReviewThresholdChange}
-          {handleMaxIntervalChange}
-        />
-
         <IRReadingTargetSettingsSection
           {settings}
           deckOptions={subscriptionDeckOptions}
@@ -569,27 +586,119 @@
           onDefaultNoteBackedChange={handleReadingTargetDefaultNoteBackedChange}
         />
 
-        <IRStrategySettingsSection
-          {settings}
-          strategyOptions={STRATEGY_OPTIONS}
-          {handleStrategyDropdownChange}
-          {handleFlowStretchChange}
-          {handleLoadBasedDeferChange}
-          {handleHorizonSmoothingChange}
-          {handleHorizonSpreadDaysChange}
-          {handleMaxAppearancesChange}
-          showSection={canUsePremiumFeature(PREMIUM_FEATURES.SCHEDULING_STRATEGY_SETTINGS)}
-          strategyTitle={premiumTitle(t('irSettings.strategyTitle'), PREMIUM_FEATURES.SCHEDULING_STRATEGY_SETTINGS)}
-          strategyLabel={premiumTitle(t('irSettings.strategyLabel'), PREMIUM_FEATURES.SCHEDULING_STRATEGY_SETTINGS)}
-          maxAppearancesLabel={premiumTitle(t('irSettings.maxAppearancesLabel'), PREMIUM_FEATURES.SCHEDULING_STRATEGY_SETTINGS)}
-        />
-        {#if shouldShowPremiumFeature(PREMIUM_FEATURES.SCHEDULING_STRATEGY_SETTINGS) && !canUsePremiumFeature(PREMIUM_FEATURES.SCHEDULING_STRATEGY_SETTINGS)}
+        {#if canUsePremiumFeature(PREMIUM_FEATURES.PARAGRAPH_ROAM_SETTINGS)}
+          <IRParagraphWorkbenchRoamSettingsSection
+            app={plugin.app}
+            {settings}
+            titleText={premiumTitle(t('irParagraphWorkbench.roamSettingsTitle'), PREMIUM_FEATURES.PARAGRAPH_ROAM_SETTINGS)}
+            onRoamFoldersChange={handleParagraphRoamFoldersChange}
+          />
+        {:else if shouldShowPremiumFeature(PREMIUM_FEATURES.PARAGRAPH_ROAM_SETTINGS)}
           <div class="ir-premium-locked-card">
             <div class="ir-premium-locked-card__title with-accent-bar accent-rose">
-              {premiumTitle(t('irSettings.strategyTitle'), PREMIUM_FEATURES.SCHEDULING_STRATEGY_SETTINGS)}
+              {premiumTitle(t('irParagraphWorkbench.roamSettingsTitle'), PREMIUM_FEATURES.PARAGRAPH_ROAM_SETTINGS)}
             </div>
-            <div class="ir-premium-locked-card__desc">{t('irSettings.strategyDesc')}</div>
+            <div class="ir-premium-locked-card__desc">{t('irParagraphWorkbench.roamSettingsDesc')}</div>
+            <button type="button" class="mod-cta ir-premium-locked-card__cta" onclick={openLicenseSettings}>
+              {t('ir.premium.openLicenseSettings')}
+            </button>
           </div>
+        {/if}
+      </div>
+    {/if}
+
+    {#if visibleTab === 'core-scheduling'}
+      {@const canEditStrategy = canUsePremiumFeature(PREMIUM_FEATURES.SCHEDULING_STRATEGY_SETTINGS)}
+      {@const canEditInterleave = canUsePremiumFeature(PREMIUM_FEATURES.INTERLEAVE_LEARNING_SETTINGS)}
+      {@const showStrategyLocked = shouldShowPremiumFeature(PREMIUM_FEATURES.SCHEDULING_STRATEGY_SETTINGS) && !canEditStrategy}
+      {@const showInterleaveLocked = shouldShowPremiumFeature(PREMIUM_FEATURES.INTERLEAVE_LEARNING_SETTINGS) && !canEditInterleave}
+      {@const usePremiumScheduleOrder = canEditStrategy || canEditInterleave}
+      <div class="incremental-reading-tab-content">
+        {#if usePremiumScheduleOrder}
+          <IRStrategySettingsSection
+            {settings}
+            {handleFlowStretchChange}
+            {handleLoadBasedDeferChange}
+            {handleHorizonSmoothingChange}
+            {handleHorizonSpreadDaysChange}
+            {handleMaxAppearancesChange}
+            showSection={canEditStrategy}
+            strategyTitle={premiumTitle(t('irSettings.strategyTitle'), PREMIUM_FEATURES.SCHEDULING_STRATEGY_SETTINGS)}
+            maxAppearancesLabel={premiumTitle(t('irSettings.maxAppearancesLabel'), PREMIUM_FEATURES.SCHEDULING_STRATEGY_SETTINGS)}
+          />
+
+          <IRInterleaveSettingsSection
+            {settings}
+            showSection={canEditInterleave}
+            interleaveTitle={premiumTitle(t('irSettings.interleaveTitle'), PREMIUM_FEATURES.INTERLEAVE_LEARNING_SETTINGS)}
+            interleaveModeLabel={premiumTitle(t('irSettings.interleaveModeLabel'), PREMIUM_FEATURES.INTERLEAVE_LEARNING_SETTINGS)}
+            maxConsecutiveLabel={premiumTitle(t('irSettings.maxConsecutiveLabel'), PREMIUM_FEATURES.INTERLEAVE_LEARNING_SETTINGS)}
+            onOpenHelp={() => showInterleaveHelpModal = true}
+            {handleInterleaveModeChange}
+            {handleMaxConsecutiveChange}
+          />
+
+          <IRSchedulingLoadTuningSettingsSection
+            {settings}
+            agingOptions={AGING_OPTIONS}
+            postponeOptions={POSTPONE_OPTIONS}
+            handleAgingStrengthChange={handleAgingStrengthDropdownChange}
+            handlePostponeStrategyChange={handlePostponeStrategyDropdownChange}
+            {handlePriorityHalfLifeChange}
+          />
+
+          <IRCoreSchedulingSettingsSection
+            {settings}
+            {handleTimeBudgetChange}
+            {handleDailyReadingPointCapChange}
+            {handleLearnAheadDaysChange}
+            {handleIntervalFactorChange}
+            {handleReviewThresholdChange}
+            {handleMaxIntervalChange}
+          />
+        {:else}
+          <IRCoreSchedulingSettingsSection
+            {settings}
+            {handleTimeBudgetChange}
+            {handleDailyReadingPointCapChange}
+            {handleLearnAheadDaysChange}
+            {handleIntervalFactorChange}
+            {handleReviewThresholdChange}
+            {handleMaxIntervalChange}
+          />
+
+          <IRSchedulingLoadTuningSettingsSection
+            {settings}
+            agingOptions={AGING_OPTIONS}
+            postponeOptions={POSTPONE_OPTIONS}
+            handleAgingStrengthChange={handleAgingStrengthDropdownChange}
+            handlePostponeStrategyChange={handlePostponeStrategyDropdownChange}
+            {handlePriorityHalfLifeChange}
+          />
+
+          {#if showStrategyLocked}
+            <div class="ir-premium-locked-card">
+              <div class="ir-premium-locked-card__title with-accent-bar accent-rose">
+                {premiumTitle(t('irSettings.strategyTitle'), PREMIUM_FEATURES.SCHEDULING_STRATEGY_SETTINGS)}
+              </div>
+              <div class="ir-premium-locked-card__desc">{t('irSettings.strategyLockedDesc')}</div>
+              <button type="button" class="mod-cta ir-premium-locked-card__cta" onclick={openLicenseSettings}>
+                {t('ir.premium.openLicenseSettings')}
+              </button>
+            </div>
+          {/if}
+
+          {#if showInterleaveLocked}
+            <div class="ir-premium-locked-card">
+              <div class="ir-premium-locked-card__title with-accent-bar accent-rose">
+                {premiumTitle(t('irSettings.interleaveTitle'), PREMIUM_FEATURES.INTERLEAVE_LEARNING_SETTINGS)}
+              </div>
+              <div class="ir-premium-locked-card__desc">{t('irSettings.interleaveLockedDesc')}</div>
+              <button type="button" class="mod-cta ir-premium-locked-card__cta" onclick={openLicenseSettings}>
+                {t('ir.premium.openLicenseSettings')}
+              </button>
+            </div>
+          {/if}
         {/if}
       </div>
     {/if}
@@ -622,38 +731,52 @@
             <div class="ir-premium-locked-card__title with-accent-bar accent-rose">
               {premiumTitle(t('irSettings.autoSubscribeTitle'), PREMIUM_FEATURES.FOLDER_SUBSCRIPTION)}
             </div>
-            <div class="ir-premium-locked-card__desc">{t('irSettings.autoSubscribeFolderDesc')}</div>
+            <div class="ir-premium-locked-card__desc">{t('irSettings.autoSubscribeLockedDesc')}</div>
+            <button type="button" class="mod-cta ir-premium-locked-card__cta" onclick={openLicenseSettings}>
+              {t('ir.premium.openLicenseSettings')}
+            </button>
           </div>
         {/if}
       </div>
     {/if}
 
-    {#if visibleTab === 'advanced' && shouldShowPremiumFeature(PREMIUM_FEATURES.TAG_GROUPS)}
+    {#if visibleTab === 'advanced'}
+      {@const canEditTagGroups = canUsePremiumFeature(PREMIUM_FEATURES.TAG_GROUPS)}
+      {@const showTagGroupsLocked = shouldShowPremiumFeature(PREMIUM_FEATURES.TAG_GROUPS) && !canEditTagGroups}
       <div class="incremental-reading-tab-content">
-        {#if canUsePremiumFeature(PREMIUM_FEATURES.TAG_GROUPS)}
+        {#if canEditTagGroups}
           <IRAdvancedSchedulingSettingsSection
             {plugin}
             {settings}
-            agingOptions={AGING_OPTIONS}
-            postponeOptions={POSTPONE_OPTIONS}
             {handleTagGroupPriorChange}
             {handleTagGroupFollowModeChange}
             {handleMarkdownTagsYamlKeyChange}
-            handleAgingStrengthChange={handleAgingStrengthDropdownChange}
-            handlePostponeStrategyChange={handlePostponeStrategyDropdownChange}
-            {handlePriorityHalfLifeChange}
             tagGroupTitle={premiumTitle(t('irSettings.advancedTitle'), PREMIUM_FEATURES.TAG_GROUPS)}
             tagGroupPriorLabel={premiumTitle(t('irSettings.tagGroupPriorLabel'), PREMIUM_FEATURES.TAG_GROUPS)}
             tagGroupFollowLabel={premiumTitle(t('irSettings.tagGroupFollowLabel'), PREMIUM_FEATURES.TAG_GROUPS)}
             showTagGroupSection={true}
           />
         {:else}
-          <div class="ir-premium-locked-card">
-            <div class="ir-premium-locked-card__title with-accent-bar accent-rose">
-              {premiumTitle(t('irSettings.advancedTitle'), PREMIUM_FEATURES.TAG_GROUPS)}
+          {#if showTagGroupsLocked}
+            <div class="ir-premium-locked-card">
+              <div class="ir-premium-locked-card__title with-accent-bar accent-rose">
+                {premiumTitle(t('irSettings.advancedTitle'), PREMIUM_FEATURES.TAG_GROUPS)}
+              </div>
+              <div class="ir-premium-locked-card__desc">{t('irSettings.tagGroupLockedDesc')}</div>
+              <button type="button" class="mod-cta ir-premium-locked-card__cta" onclick={openLicenseSettings}>
+                {t('ir.premium.openLicenseSettings')}
+              </button>
             </div>
-            <div class="ir-premium-locked-card__desc">{t('irSettings.tagGroupPriorDesc')}</div>
-          </div>
+          {/if}
+          <IRAdvancedSchedulingSettingsSection
+            {plugin}
+            {settings}
+            {handleTagGroupPriorChange}
+            {handleTagGroupFollowModeChange}
+            {handleMarkdownTagsYamlKeyChange}
+            tagGroupTitle={t('irSettings.tagSourceTitle')}
+            showTagGroupSection={false}
+          />
         {/if}
       </div>
     {/if}
@@ -682,29 +805,6 @@
       <p class="help-item-desc">{t('irSettings.interleaveHintRange')}</p>
     </div>
   </SettingsHelpModal>
-
-  {#if visibleTab === 'core-scheduling'}
-    <div class="incremental-reading-tab-followup">
-      <IRInterleaveSettingsSection
-        {settings}
-        showSection={canUsePremiumFeature(PREMIUM_FEATURES.INTERLEAVE_LEARNING_SETTINGS)}
-        interleaveTitle={premiumTitle(t('irSettings.interleaveTitle'), PREMIUM_FEATURES.INTERLEAVE_LEARNING_SETTINGS)}
-        interleaveModeLabel={premiumTitle(t('irSettings.interleaveModeLabel'), PREMIUM_FEATURES.INTERLEAVE_LEARNING_SETTINGS)}
-        maxConsecutiveLabel={premiumTitle(t('irSettings.maxConsecutiveLabel'), PREMIUM_FEATURES.INTERLEAVE_LEARNING_SETTINGS)}
-        onOpenHelp={() => showInterleaveHelpModal = true}
-        {handleInterleaveModeChange}
-        {handleMaxConsecutiveChange}
-      />
-      {#if shouldShowPremiumFeature(PREMIUM_FEATURES.INTERLEAVE_LEARNING_SETTINGS) && !canUsePremiumFeature(PREMIUM_FEATURES.INTERLEAVE_LEARNING_SETTINGS)}
-        <div class="ir-premium-locked-card">
-          <div class="ir-premium-locked-card__title with-accent-bar accent-rose">
-            {premiumTitle(t('irSettings.interleaveTitle'), PREMIUM_FEATURES.INTERLEAVE_LEARNING_SETTINGS)}
-          </div>
-          <div class="ir-premium-locked-card__desc">{t('irSettings.interleaveModeDesc')}</div>
-        </div>
-      {/if}
-    </div>
-  {/if}
 
 </div>
 
@@ -776,17 +876,11 @@
   }
 
   .incremental-reading-tab-panel,
-  .incremental-reading-tab-content,
-  .incremental-reading-tab-followup {
+  .incremental-reading-tab-content {
     display: flex;
     flex-direction: column;
     gap: var(--ir-space-6);
     min-width: 0;
-  }
-
-  /* Keep spacing rhythm consistent with section spacing inside core-scheduling */
-  .incremental-reading-tab-followup {
-    margin-top: var(--ir-space-6);
   }
 
   .ir-premium-locked-card {
@@ -829,6 +923,10 @@
     font-size: var(--font-ui-small);
     color: var(--text-muted);
     line-height: 1.65;
+  }
+
+  .ir-premium-locked-card__cta {
+    align-self: flex-start;
   }
 
   /* v3.0 玫瑰色强调条（高级调度） */

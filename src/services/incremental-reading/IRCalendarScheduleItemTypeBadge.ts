@@ -15,6 +15,9 @@ export const SCHEDULE_ITEM_TYPE_BADGES: readonly ScheduleItemTypeBadge[] = [
 	"link",
 ] as const;
 
+/** 与 Weave 重要日程月历一致：一天最多展示 3 个去重色点 */
+export const IR_CALENDAR_DAY_TYPE_DOT_LIMIT = 3;
+
 const SCHEDULE_ITEM_TYPE_SEARCH_ALIASES: Record<string, ScheduleItemTypeBadge> =
 	{
 		md: "md",
@@ -130,4 +133,23 @@ export function matchesScheduleItemTypeSearch(
 		const normalized = normalizeScheduleItemTypeSearchToken(token);
 		return normalized !== null && normalized === badge;
 	});
+}
+
+export function indexScheduleItemTypesForDay(
+	app: App,
+	items: readonly ScheduleItem[],
+	limit: number = IR_CALENDAR_DAY_TYPE_DOT_LIMIT,
+): ScheduleItemTypeBadge[] {
+	const types: ScheduleItemTypeBadge[] = [];
+	for (const item of items) {
+		const badge = resolveScheduleItemTypeBadge(app, item);
+		if (!badge || types.includes(badge)) {
+			continue;
+		}
+		types.push(badge);
+		if (types.length >= limit) {
+			break;
+		}
+	}
+	return types;
 }

@@ -40,6 +40,16 @@
     listParentPickerItems,
     loadParentRelationRuntime
   } from '../../services/incremental-reading/IRPointParentRelationRuntime';
+  import {
+    getIRPriorityPalette,
+    IR_PRIORITY_PRESET_VALUES,
+    resolveIRPriorityTier,
+    type IRPriorityTier,
+  } from '../../services/incremental-reading/IRPriorityDisplay';
+  import {
+    clampParagraphPriorityUi,
+    PARAGRAPH_PRIORITY_UI_DEFAULT,
+  } from '../../services/incremental-reading/paragraph-workbench/paragraph-reading-shell';
   import { logger } from '../../utils/logger';
   import { tr } from '../../utils/i18n';
   import type { IRDeck } from '../../types/ir-types';
@@ -64,6 +74,7 @@
     initialTitle?: string;
     initialDeckId?: string;
     initialCanvasTextCandidates?: string[];
+    initialPriorityUi?: number;
     initialScheduleDate?: Date;
     defaultScheduleMode?: ReadingTargetScheduleMode;
     /** Obsidian 原生标题栏右侧操作区（关闭按钮左侧），与 Weave 新建卡片 headerActions 对齐 */
@@ -75,6 +86,12 @@
       createdIds: string[];
       deckName: string;
     }) => void;
+  }
+
+  interface PriorityPresetOption {
+    tier: IRPriorityTier;
+    value: number;
+    label: string;
   }
 
   function portalToTarget(node: HTMLElement, target: HTMLElement) {
@@ -94,6 +111,7 @@
     initialTitle = '',
     initialDeckId = '',
     initialCanvasTextCandidates = [],
+    initialPriorityUi = PARAGRAPH_PRIORITY_UI_DEFAULT,
     initialScheduleDate = new Date(),
     defaultScheduleMode = 'auto',
     headerActionsEl,
@@ -116,6 +134,9 @@
   let createNote = $state(false);
   let appendSourceBacklink = $state(false);
   let submitting = $state(false);
+  let priorityUi = $state(
+    untrack(() => clampParagraphPriorityUi(initialPriorityUi)),
+  );
   let schedulePlanningTimer: ReturnType<typeof setTimeout> | undefined;
   let schedulePlanningRequestId = 0;
   let scheduleMode = $state<ReadingTargetScheduleMode>(
@@ -174,6 +195,17 @@
       (scheduleMode === 'custom' || scheduleRecommendation)
     )
   );
+  const priorityPresets = $derived(
+    IR_PRIORITY_PRESET_VALUES.map(
+      ({ tier, value }): PriorityPresetOption => ({
+        tier,
+        value,
+        label: t(`irPriority.presets.${tier}.label`),
+      }),
+    ),
+  );
+  const activePriorityTier = $derived(resolveIRPriorityTier(priorityUi));
+  const priorityAccent = $derived(getIRPriorityPalette(priorityUi).text);
 
   function getEstimateSignature(target: ParsedReadingTarget | null): string {
     return `${target?.kind ?? 'unknown'}:${target?.pdfPoints?.length ?? 0}`;
@@ -352,6 +384,15 @@
     return deck?.name || t('irAddTarget.deck.selectTopic');
   }
 
+  function setPriorityUi(value: number): void {
+    priorityUi = clampParagraphPriorityUi(value);
+  }
+
+  function handlePrioritySliderInput(event: Event): void {
+    const value = Number((event.currentTarget as HTMLInputElement).value);
+    setPriorityUi(value);
+  }
+
   function setScheduleMode(mode: ReadingTargetScheduleMode): void {
     scheduleMode = mode;
     void refreshSchedulePlanning();
@@ -521,6 +562,7 @@
         deckId: selectedDeckId,
         target: parsedTarget,
         scheduleDate: effectiveScheduleDate,
+        priorityUi,
         createNote,
         appendSourceBacklink,
         noteFolderPath: plugin.getIncrementalReadingSettings().selectionQuickCreateLastFolder,
@@ -695,6 +737,48 @@
       </div>
     </div>
   {/if}
+
+  <div class="add-reading-target-panel priority-panel" style={`--priority-accent: ${priorityAccent};`}>
+    <div class="schedule-header">
+      <span class="panel-title">{t('irAddTarget.panels.priority')}</span>
+      <p class="field-hint schedule-explainer">{t('irAddTarget.hints.priorityExplainer')}</p>
+    </div>
+
+    <div
+      class="priority-preset-row"
+      role="radiogroup"
+      aria-label={t('irAddTarget.priority.ariaLabel')}
+    >
+      {#each priorityPresets as preset (preset.tier)}
+        <button
+          type="button"
+          class="clickable-icon priority-preset-btn"
+          class:is-active={activePriorityTier === preset.tier}
+          title={preset.label}
+          aria-pressed={activePriorityTier === preset.tier}
+          onclick={() => setPriorityUi(preset.value)}
+        >
+          <span class="priority-preset-value">P{preset.value}</span>
+          <span class="priority-preset-label">{preset.label}</span>
+        </button>
+      {/each}
+    </div>
+
+    <div class="priority-slider-row">
+      <input
+        class="priority-range"
+        type="range"
+        min="0"
+        max="10"
+        step="0.5"
+        value={priorityUi}
+        aria-label={t('irAddTarget.priority.sliderAriaLabel')}
+        oninput={handlePrioritySliderInput}
+        onchange={handlePrioritySliderInput}
+      />
+      <span class="priority-current-value">{priorityUi.toFixed(1)}</span>
+    </div>
+  </div>
 
   <div class="add-reading-target-panel schedule-panel">
     <div class="schedule-header">
@@ -1025,6 +1109,7 @@
     max-height: 140px;
   }
 
+  .priority-panel,
   .schedule-panel {
     gap: 10px;
   }
@@ -1033,6 +1118,76 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+  }
+
+  .priority-preset-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .priority-preset-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+    height: auto;
+    padding: 8px 10px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--radius-s);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+
+  .priority-preset-btn:hover {
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
+  }
+
+  .priority-preset-btn.is-active {
+    border-color: color-mix(in srgb, var(--priority-accent) 45%, var(--background-modifier-border));
+    background: color-mix(in srgb, var(--priority-accent) 10%, var(--background-primary));
+    color: var(--priority-accent);
+  }
+
+  .priority-preset-value {
+    font-size: var(--font-ui-small);
+    font-weight: var(--font-semibold);
+    line-height: 1.2;
+  }
+
+  .priority-preset-label {
+    font-size: var(--font-ui-smaller);
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+  }
+
+  .priority-slider-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .priority-range {
+    flex: 1 1 auto;
+    min-width: 0;
+    accent-color: var(--priority-accent, var(--interactive-accent));
+  }
+
+  .priority-current-value {
+    flex-shrink: 0;
+    min-width: 2.5em;
+    text-align: right;
+    font-size: var(--font-ui-small);
+    font-weight: var(--font-semibold);
+    color: var(--priority-accent, var(--text-normal));
+    font-variant-numeric: tabular-nums;
   }
 
   .schedule-explainer {

@@ -4,7 +4,7 @@
       "title": "外掛是什麼",
       "paragraphs": [
         "Weave Incremental Reading 把「以後再看」變成可持續推進的閱讀佇列：把散落在 Markdown、PDF、Canvas、網頁、EPUB 等處的材料，整理成可排期、可續讀、可回跳的閱讀點。",
-        "本外掛是獨立的增量閱讀主控；可與 Weave 主外掛、Weave EPUB Reader 協同，不依賴主外掛也能單獨使用。"
+        "本外掛是獨立的增量閱讀主控；可與 Weave 主外掛、Weave Reader 協同，不依賴主外掛也能單獨使用。"
       ]
     },
     {
@@ -143,7 +143,7 @@
             "Vault 連結 / 塊引用：[[筆記]]、[[筆記#^塊ID]]",
             "PDF++ 選區或書籤連結（callout 內的 PDF 連結亦可）",
             "Canvas 節點：[[畫布.canvas#^nodeId]]",
-            "EPUB 定位連結（需安裝並啟用 Weave EPUB Reader）"
+            "EPUB 定位連結（需安裝並啟用 Weave Reader）"
           ]
         }
       ]
@@ -204,7 +204,7 @@
           "heading": "PDF / EPUB（高階功能）",
           "items": [
             "按目錄生成書籤式閱讀點，保留章節續讀資訊。",
-            "EPUB 目錄解析依賴 Weave EPUB Reader 提供的能力。"
+            "EPUB 目錄解析依賴 Weave Reader 提供的能力。"
           ]
         }
       ]
@@ -251,11 +251,11 @@
       ]
     },
     {
-      "title": "Weave EPUB Reader 選中文本",
+      "title": "Weave Reader 選中文本",
       "paragraphs": [
         "加入：在閱讀器中選中文本後走「新增到增量閱讀」/ 貼上 EPUB 定位連結；高亮本身不會自動變成閱讀點。",
         "回跳：通過 obsidian://weave-epub-reader 協議開啟書籍並定位到 CFI / 章節。",
-        "依賴：Weave EPUB Reader。"
+        "依賴：Weave Reader。"
       ]
     },
     {
@@ -318,13 +318,13 @@
       "title": "Weave 是什麼",
       "paragraphs": [
         "Weave 是一組面向 Obsidian 的知識工作流外掛，圍繞「讀 → 記 → 排 → 複習」組織長期學習。",
-        "Weave EPUB Reader 負責在庫內讀書與摘錄；Weave 主外掛負責記憶牌組、題庫與智慧制卡；Weave Incremental Reading（本外掛）負責增量閱讀佇列與日曆排期。"
+        "Weave Reader 負責在庫內讀書與摘錄；Weave 主外掛負責記憶牌組、題庫與智慧制卡；Weave Incremental Reading（本外掛）負責增量閱讀佇列與日曆排期。"
       ],
       "listGroups": [
         {
           "heading": "三者分工",
           "items": [
-            "Weave EPUB Reader：在 Obsidian 內閱讀書籍，管理摘錄與高亮，並與筆記、Canvas、牌組聯動。",
+            "Weave Reader：在 Obsidian 內閱讀書籍，管理摘錄與高亮，並與筆記、Canvas、牌組聯動。",
             "Weave 主外掛：從任意來源段落生成帶溯源連結的記憶卡片，並以多檢視管理與 FSRS 複習。",
             "Weave Incremental Reading：把「以後再看」整理成閱讀點佇列，用專題與月曆排程推進節奏。"
           ]
@@ -367,7 +367,7 @@
       ]
     },
     {
-      "title": "Weave EPUB Reader",
+      "title": "Weave Reader",
       "paragraphs": [
         "在 Vault 內開啟 EPUB 等書籍，邊讀邊摘錄；通過深連結把書中位置與筆記、增量閱讀點連在一起。"
       ],
@@ -388,7 +388,7 @@
         {
           "items": [
             "只做增量閱讀佇列：只裝本外掛即可。",
-            "還要讀 EPUB 並回跳章節：本外掛 + Weave EPUB Reader。",
+            "還要讀 EPUB 並回跳章節：本外掛 + Weave Reader。",
             "還要制卡與複習：本外掛 + Weave 主外掛。",
             "完整閉環（讀 → 記 → 排 → 複習）：三款都裝。"
           ]

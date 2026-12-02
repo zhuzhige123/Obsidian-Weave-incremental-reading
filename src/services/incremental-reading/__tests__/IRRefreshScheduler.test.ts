@@ -19,6 +19,7 @@ vi.mock("../IRProjectionRuntime", () => ({
 	getSharedIRProjectionRuntime: () => ({
 		shouldSkipBackgroundReconcile: shouldSkipMock,
 		preloadColdStartCaches: vi.fn().mockResolvedValue(undefined),
+		verifyColdStartCaches: vi.fn().mockResolvedValue(undefined),
 		notify: notifyMock,
 		markBackgroundReconcileComplete: markCompleteMock,
 		filterOutL1FreshDateKeys: filterOutL1FreshDateKeysMock,

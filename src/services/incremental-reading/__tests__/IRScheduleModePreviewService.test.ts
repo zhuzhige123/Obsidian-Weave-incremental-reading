@@ -71,6 +71,22 @@ describe("IRScheduleModePreviewService", () => {
 		expect(slow.nextRepDate).toBeGreaterThan(0);
 		expect(intensive.nextRepDate).toBeLessThanOrEqual(normal.nextRepDate);
 		expect(normal.nextRepDate).toBeLessThanOrEqual(slow.nextRepDate);
+		// Local midnight of target day (not wall-clock offset).
+		const intensiveDay = new Date(intensive.nextRepDate);
+		expect(intensiveDay.getHours()).toBe(0);
+		expect(intensiveDay.getMinutes()).toBe(0);
+	});
+
+	it("uses universal seed intervals for first-schedule normal mode", () => {
+		const block = createBlock({ intervalDays: 1 });
+		const normal = computeScheduleModeAdjustedBlock(block, "normal", {
+			block,
+			advancedSettings: {
+				enableTagGroupPrior: false,
+				maxIntervalDays: 365,
+			},
+		});
+		expect(normal.intervalDays).toBe(3);
 	});
 
 	it("postpone uses today + N when no calendar context is provided", () => {

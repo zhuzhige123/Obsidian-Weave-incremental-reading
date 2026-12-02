@@ -7,10 +7,16 @@ import { AbstractInputSuggest, App, TAbstractFile, TFolder } from "obsidian";
 
 export class FolderSuggest extends AbstractInputSuggest<TFolder> {
 	private inputElement: HTMLInputElement;
+	private readonly onSelectFolder?: (folder: TFolder) => void;
 
-	constructor(app: App, inputEl: HTMLInputElement) {
+	constructor(
+		app: App,
+		inputEl: HTMLInputElement,
+		onSelectFolder?: (folder: TFolder) => void,
+	) {
 		super(app, inputEl);
 		this.inputElement = inputEl;
+		this.onSelectFolder = onSelectFolder;
 	}
 
 	getSuggestions(inputStr: string): TFolder[] {
@@ -38,5 +44,6 @@ export class FolderSuggest extends AbstractInputSuggest<TFolder> {
 		this.inputElement.value = folder.path;
 		this.inputElement.trigger("input");
 		this.close();
+		this.onSelectFolder?.(folder);
 	}
 }

@@ -59,6 +59,52 @@ describe("IRDueDateIndexService invalidateAsync", () => {
 	});
 });
 
+describe("IRDueDateIndexService getCalendarDuePointIdsForDate", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it("rolls overdue ids into today and caches the overdue scan", async () => {
+		const { app } = createMemoryApp();
+		const service = new IRDueDateIndexService(app);
+		const todayKey = "2026-07-16";
+		(service as any).memoryStore = {
+			version: "1.0.0",
+			updatedAt: new Date().toISOString(),
+			byDate: {
+				"2026-07-10": ["overdue-a", "overdue-b"],
+				"2026-07-15": ["overdue-b"],
+				[todayKey]: ["today-1"],
+				"2026-07-20": ["future-1"],
+			},
+			byPointId: {
+				"overdue-a": "2026-07-10",
+				"overdue-b": "2026-07-15",
+				"today-1": todayKey,
+				"future-1": "2026-07-20",
+			},
+		};
+
+		const first = await service.getCalendarDuePointIdsForDate(todayKey, {
+			todayKey,
+		});
+		expect(first.sort()).toEqual(["overdue-a", "overdue-b", "today-1"]);
+		expect((service as any).overdueIdsCache?.todayKey).toBe(todayKey);
+		expect((service as any).overdueIdsCache?.ids.sort()).toEqual([
+			"overdue-a",
+			"overdue-b",
+		]);
+
+		const second = await service.getCalendarDuePointIdsForDate(todayKey, {
+			todayKey,
+		});
+		expect(second.sort()).toEqual(first.sort());
+		expect((service as any).overdueIdsCache?.ids).toBe(
+			(service as any).overdueIdsCache?.ids,
+		);
+	});
+});
+
 describe("IRDueDateIndexService warmDiskCache", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -83,6 +129,32 @@ describe("IRDueDateIndexService warmDiskCache", () => {
 		expect(await service.getPointIdsForDate(dateKey)).toEqual(["point-warm"]);
 		expect(rebuildSpy).not.toHaveBeenCalled();
 		expect(service.isMemoryStoreEmpty()).toBe(false);
+	});
+
+	it("applyWarmScheduleSourcesToMemory updates memory without writing disk", async () => {
+		const { app, store } = createMemoryApp();
+		const service = new IRDueDateIndexService(app);
+		const nextRep = Date.parse("2026-07-16T12:00:00.000Z");
+		const write = (app.vault.adapter as any).write as ReturnType<typeof vi.fn>;
+		write.mockClear();
+
+		service.applyWarmScheduleSourcesToMemory({
+			chunks: [
+				{
+					chunkId: "chunk-mem",
+					nextRepDate: nextRep,
+				} as any,
+			],
+			pdfTasks: [],
+			epubTasks: [],
+		});
+
+		const dateKey = formatDueDateKeyFromTimestamp(nextRep)!;
+		expect(await service.getPointIdsForDate(dateKey)).toEqual(["chunk-mem"]);
+		expect(write).not.toHaveBeenCalled();
+		const diskPath =
+			".obsidian/plugins/weave-incremental-reading/cache/incremental-reading/ir-due-date-index.json";
+		expect(store.has(diskPath)).toBe(false);
 	});
 
 	it("rebuildFromWarmScheduleSources does not call rebuildFromScheduleIndex", async () => {

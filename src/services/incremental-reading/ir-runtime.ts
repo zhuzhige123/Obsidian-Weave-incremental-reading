@@ -10,7 +10,6 @@ export interface IRRuntimeConfig {
 		calendar: string;
 		deck: string;
 		focus: string;
-		workbench: string;
 	};
 	events: {
 		premiumFeaturePreviewRequest: string;
@@ -39,9 +38,6 @@ export const IR_RUNTIME: IRRuntimeConfig = {
 		focus: isStandalone
 			? "weave-ir-focus-view-standalone"
 			: "weave-ir-focus-view",
-		workbench: isStandalone
-			? "weave-ir-paragraph-workbench-standalone"
-			: "weave-ir-paragraph-workbench",
 	},
 	events: {
 		premiumFeaturePreviewRequest: isStandalone

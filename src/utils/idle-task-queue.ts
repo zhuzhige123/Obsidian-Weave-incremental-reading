@@ -10,7 +10,7 @@ export interface IdleTaskQueueOptions {
 	shouldCancel?: () => boolean;
 }
 
-function yieldToMainThread(): Promise<void> {
+export function yieldToMainThread(): Promise<void> {
 	return new Promise((resolve) => {
 		if (
 			typeof window !== "undefined" &&

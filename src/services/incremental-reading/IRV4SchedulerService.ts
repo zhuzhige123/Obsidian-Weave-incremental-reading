@@ -28,50 +28,35 @@ import {
 import { logger } from "../../utils/logger";
 import { generateCardUUID } from "../identifier/WeaveIDGenerator";
 import { IRChunkScheduleAdapter } from "./IRChunkScheduleAdapter";
-import { IRCognitiveProfileService } from "./IRCognitiveProfileService";
-import {
-	M_BASE,
-	calculateNextInterval,
-	calculateNextRepDate,
-	calculatePriorityEWMA,
-} from "./IRCoreAlgorithmsV4";
+import { calculatePriorityEWMA } from "./IRCoreAlgorithmsV4";
+import { clampParagraphPriorityUi } from "./paragraph-workbench/paragraph-reading-shell";
 import {
 	IREpubBookmarkTaskService,
 	isEpubBookmarkTaskId,
 } from "./IREpubBookmarkTaskService";
-import { admitPendingFolderSubscriptionChunks, isFolderSubscriptionPendingAdmission } from "./IRFolderSubscriptionAdmissionService";
-import { applyLoadDeferralsFromPlan } from "./IRLoadDeferService";
 import {
 	IRPdfBookmarkTaskService,
 	isPdfBookmarkTaskId,
 } from "./IRPdfBookmarkTaskService";
-import { IRPlanGeneratorService } from "./IRPlanGeneratorService";
 import { persistBlockScheduleState } from "./IRPointScheduleMutator";
 import { IRPointWriteService } from "./IRPointWriteService";
-import { IRQueueGeneratorV4 } from "./IRQueueGeneratorV4";
-import { getSharedIRScheduleKernel } from "./IRScheduleKernel";
 import {
 	type IRPlannedDay,
-	type IRPlannedScheduleItem,
-	type IRScheduleExplanation,
-	readSequenceMeta,
+	getSharedIRScheduleKernel,
 } from "./IRScheduleKernel";
 import { recordScheduleMenuActionInteraction } from "./IRScheduleModeMutationService";
 import {
 	canPostponeBlock,
-	clearManualPostponeCount,
 	computeManualRescheduleAdjustedBlock,
 	computePostponeAdjustedBlock,
 	computeScheduleModeAdjustedBlock,
 } from "./IRScheduleModePreviewService";
-import { calculateLoadSignal } from "./IRSchedulerV3";
+import { calculateLoadSignal } from "./ir-load-signal";
+import { mapCompletionRatingToScheduleMode } from "./ir-schedule-strategy";
 import { IRStateMachineV4 } from "./IRStateMachineV4";
 import { IRStorageAdapterV4 } from "./IRStorageAdapterV4";
 import { IRStorageService } from "./IRStorageService";
-import {
-	IRTagGroupService,
-	computeTagGroupPriorityBias,
-} from "./IRTagGroupService";
+import { IRTagGroupService } from "./IRTagGroupService";
 
 /**
  * 阅读完成数据
@@ -145,9 +130,6 @@ export class IRV4SchedulerService {
 	private tagGroupService: IRTagGroupService;
 	private storageService: IRStorageService;
 	private storageAdapterV4: IRStorageAdapterV4;
-	private queueGenerator: IRQueueGeneratorV4;
-	private profileService: IRCognitiveProfileService;
-	private planGenerator: IRPlanGeneratorService;
 	private _pdfBookmarkTaskService: IRPdfBookmarkTaskService;
 	private _epubBookmarkTaskService: IREpubBookmarkTaskService;
 	private initialized = false;
@@ -159,9 +141,6 @@ export class IRV4SchedulerService {
 		this.chunkAdapter = new IRChunkScheduleAdapter(app, this.storageService);
 		this.tagGroupService = new IRTagGroupService(app);
 		this.storageAdapterV4 = new IRStorageAdapterV4(app);
-		this.queueGenerator = new IRQueueGeneratorV4();
-		this.profileService = new IRCognitiveProfileService();
-		this.planGenerator = new IRPlanGeneratorService(this.profileService);
 		this._pdfBookmarkTaskService = new IRPdfBookmarkTaskService(app);
 		this._epubBookmarkTaskService = new IREpubBookmarkTaskService(app);
 	}
@@ -201,25 +180,6 @@ export class IRV4SchedulerService {
 		logger.info("[IRV4SchedulerService] 初始化完成");
 	}
 
-	private toNormalizedDeckIdentifiers(values: string[]): string[] {
-		return Array.from(
-			new Set(
-				(Array.isArray(values) ? values : [])
-					.map((value) => String(value || "").trim())
-					.filter(Boolean),
-			),
-		);
-	}
-
-	private async resolveDeckIdentifiers(deckPath: string): Promise<string[]> {
-		const deck = await this.storageAdapterV4.getDeckById(deckPath);
-		return this.toNormalizedDeckIdentifiers([
-			deckPath,
-			deck?.id || "",
-			deck?.path || "",
-		]);
-	}
-
 	private async resolveCanonicalDeckId(deckPath: string): Promise<string> {
 		const normalizedDeckPath = String(deckPath || "").trim();
 		if (!normalizedDeckPath) {
@@ -228,41 +188,6 @@ export class IRV4SchedulerService {
 
 		const deck = await this.storageAdapterV4.getDeckById(normalizedDeckPath);
 		return deck?.id || deck?.path || normalizedDeckPath;
-	}
-
-	private async collectBookmarkTaskBlocks(
-		deckPath: string,
-	): Promise<{ pdfTaskBlocks: IRBlockV4[]; epubTaskBlocks: IRBlockV4[] }> {
-		const deckIdentifiers = await this.resolveDeckIdentifiers(deckPath);
-
-		const pdfTaskMap = new Map<string, IRBlockV4>();
-		for (const identifier of deckIdentifiers) {
-			const tasks =
-				await this._pdfBookmarkTaskService.getTasksByDeck(identifier);
-			for (const task of tasks) {
-				const block = this._pdfBookmarkTaskService.toBlockV4(task);
-				if (!pdfTaskMap.has(block.id)) {
-					pdfTaskMap.set(block.id, block);
-				}
-			}
-		}
-
-		const epubTaskMap = new Map<string, IRBlockV4>();
-		for (const identifier of deckIdentifiers) {
-			const tasks =
-				await this._epubBookmarkTaskService.getTasksByDeck(identifier);
-			for (const task of tasks) {
-				const block = this._epubBookmarkTaskService.toBlockV4(task);
-				if (!epubTaskMap.has(block.id)) {
-					epubTaskMap.set(block.id, block);
-				}
-			}
-		}
-
-		return {
-			pdfTaskBlocks: Array.from(pdfTaskMap.values()),
-			epubTaskBlocks: Array.from(epubTaskMap.values()),
-		};
 	}
 
 	private async autoBackfillTagGroupsOnce(): Promise<void> {
@@ -356,7 +281,13 @@ export class IRV4SchedulerService {
 				await this.storageService.saveSourceBatch(updatedSources);
 			}
 			if (updatedChunks.length > 0) {
-				await this.storageService.saveChunkDataBatch(updatedChunks);
+				// 一次性迁移回填：写失败必须可见；缓存用 content 避免启动期整表抹日索引。
+				await this.storageService.saveChunkDataBatch(updatedChunks, {
+					skipScheduleCacheInvalidate: true,
+				});
+				this.storageService.invalidateScheduleRuntimeCaches({
+					scope: "content",
+				});
 			}
 		} catch (error) {
 			logger.warn("[IRV4SchedulerService] 写回 tagGroup 回填失败:", error);
@@ -398,598 +329,6 @@ export class IRV4SchedulerService {
 	 */
 	private getTagGroupFollowMode(): "off" | "ask" | "auto" {
 		return readTagGroupFollowMode(this.app);
-	}
-
-	async getStudyQueueV4(
-		deckPath: string,
-		options?: {
-			timeBudgetMinutes?: number;
-			currentSourcePath?: string | null;
-			markActive?: boolean;
-			preloadedBlocks?: IRBlockV4[];
-		},
-	): Promise<{
-		queue: IRBlockV4[];
-		totalEstimatedMinutes: number;
-		stats: {
-			candidateCount: number;
-			scheduledCount: number;
-			groupDistribution: Record<string, number>;
-			overBudget: boolean;
-			overBudgetRatio: number;
-			persistedTransitions: number;
-			activeBlockId: string | null;
-		};
-	}> {
-		await this.initialize();
-
-		const advSettings = this.getAdvancedSettingsSnapshot();
-		try {
-			const todayStart = new Date();
-			todayStart.setHours(0, 0, 0, 0);
-			const todayDateKey = `${todayStart.getFullYear()}-${String(
-				todayStart.getMonth() + 1,
-			).padStart(2, "0")}-${String(todayStart.getDate()).padStart(2, "0")}`;
-			await admitPendingFolderSubscriptionChunks({
-				app: this.app,
-				todayStartMs: todayStart.getTime(),
-				todayDateKey,
-				dailyReadingPointCap: advSettings.dailyReadingPointCap,
-				dailyTimeBudgetMinutes: advSettings.dailyTimeBudgetMinutes,
-				maxEstimatedMinutesPerItem: advSettings.maxEstimatedMinutesPerItem,
-				deckIds: deckPath ? [deckPath] : undefined,
-			});
-		} catch (error) {
-			logger.warn(
-				"[IRV4SchedulerService] 订阅文件夹每日准入失败，继续构建队列:",
-				error,
-			);
-		}
-		const markActive = options?.markActive ?? true;
-		const timeBudgetMinutes =
-			options?.timeBudgetMinutes ?? advSettings.dailyTimeBudgetMinutes ?? 40;
-		const currentSourcePath = options?.currentSourcePath ?? null;
-
-		// 同步 agingStrength 到队列生成器
-		this.queueGenerator.setAgingStrength(advSettings.agingStrength);
-		this.queueGenerator.setInterleavePreferences(
-			advSettings.interleaveMode !== false,
-			advSettings.maxConsecutiveSameTopic ?? 3,
-		);
-
-		const endOfToday = new Date();
-		endOfToday.setHours(23, 59, 59, 999);
-		const dueCutoffMs = endOfToday.getTime();
-
-		const preloadedBlocks =
-			Array.isArray(options?.preloadedBlocks) &&
-			options.preloadedBlocks.length > 0
-				? options.preloadedBlocks
-				: null;
-		const chunkBlocksRaw = preloadedBlocks
-			? preloadedBlocks
-			: await this.storageAdapterV4.getBlocksByDeckV4(deckPath);
-		const chunkBlocks = chunkBlocksRaw.filter(
-			(block) => !isFolderSubscriptionPendingAdmission(block.meta),
-		);
-
-		let pdfTaskBlocks: IRBlockV4[] = [];
-		let epubTaskBlocks: IRBlockV4[] = [];
-		try {
-			const bookmarkBlocks = await this.collectBookmarkTaskBlocks(deckPath);
-			pdfTaskBlocks = bookmarkBlocks.pdfTaskBlocks;
-			epubTaskBlocks = bookmarkBlocks.epubTaskBlocks;
-		} catch (error) {
-			logger.warn(
-				"[IRV4SchedulerService] 读取 PDF/EPUB 阅读点兼容视图失败（将继续仅使用 chunk 阅读点队列）",
-				error,
-			);
-		}
-		const allBlocks: IRBlockV4[] = [
-			...chunkBlocks,
-			...pdfTaskBlocks,
-			...epubTaskBlocks,
-		];
-
-		// maxAppearancesPerDay 过滤：跳过今日已达上限的块
-		const maxPerDay = advSettings.maxAppearancesPerDay ?? 2;
-		const todayStr = new Date().toISOString().slice(0, 10);
-		const blocks = allBlocks.filter((_b) => {
-			if (
-				_b.status === "done" ||
-				_b.status === "suspended" ||
-				_b.status === "removed"
-			)
-				return false;
-			const count =
-				_b.stats.todayShownDate === todayStr
-					? _b.stats.todayShownCount || 0
-					: 0;
-			return count < maxPerDay;
-		});
-		if (blocks.length === 0) {
-			return {
-				queue: [],
-				totalEstimatedMinutes: 0,
-				stats: {
-					candidateCount: 0,
-					scheduledCount: 0,
-					groupDistribution: {},
-					overBudget: false,
-					overBudgetRatio: 0,
-					persistedTransitions: 0,
-					activeBlockId: null,
-				},
-			};
-		}
-
-		const originalById = new Map<string, IRBlockV4>();
-		for (const b of blocks) originalById.set(b.id, b);
-
-		const transitioned: IRBlockV4[] = [];
-		for (const block of blocks) {
-			let next = block;
-
-			if (next.status === "scheduled" && next.nextRepDate > dueCutoffMs) {
-				next = {
-					...next,
-					status: "queued",
-					updatedAt: Date.now(),
-				};
-			}
-
-			if (next.status === "new") {
-				next = this.stateMachine.transitionToQueued(next, 1);
-			}
-
-			if (
-				next.status === "queued" &&
-				(next.nextRepDate === 0 || next.nextRepDate <= dueCutoffMs)
-			) {
-				next = {
-					...next,
-					status: "scheduled",
-					updatedAt: Date.now(),
-				};
-			}
-
-			transitioned.push(next);
-		}
-
-		let persistedTransitions = 0;
-		const pendingChunkUpdates: Array<{
-			chunkId: string;
-			data: {
-				scheduleStatus: IRBlockStatus;
-				intervalDays: number;
-				nextRepDate: number;
-			};
-		}> = [];
-
-		for (const updated of transitioned) {
-			const original = originalById.get(updated.id);
-			if (!original) continue;
-
-			const changed =
-				original.status !== updated.status ||
-				original.intervalDays !== updated.intervalDays ||
-				original.nextRepDate !== updated.nextRepDate;
-
-			if (!changed) continue;
-
-			if (isPdfBookmarkTaskId(updated.id)) {
-				await this._pdfBookmarkTaskService.updateTaskFromBlock(updated);
-				persistedTransitions++;
-				continue;
-			}
-			if (isEpubBookmarkTaskId(updated.id)) {
-				await this._epubBookmarkTaskService.updateTaskFromBlock(updated);
-				persistedTransitions++;
-				continue;
-			}
-
-			pendingChunkUpdates.push({
-				chunkId: updated.id,
-				data: {
-					scheduleStatus: updated.status,
-					intervalDays: updated.intervalDays,
-					nextRepDate: updated.nextRepDate,
-				},
-			});
-			persistedTransitions++;
-		}
-
-		if (pendingChunkUpdates.length > 0) {
-			await this.chunkAdapter.batchUpdateChunkSchedules(pendingChunkUpdates);
-		}
-
-		const activeBlock = this.stateMachine.getActiveBlock(transitioned);
-
-		const groupMapping: Record<string, string> = {};
-		for (const b of transitioned) {
-			groupMapping[b.id] = b.meta?.tagGroup || "default";
-		}
-
-		let candidates = this.stateMachine.getCandidatePool(transitioned);
-
-		// 自动后推：过载时将低优先级 scheduled 块推迟
-		// 当启用负载顺延（IRDailyLoadAllocator）时，由计划生成器统一处理，跳过旧 1.5× 阈值逻辑。
-		const postponeStrategy = advSettings.autoPostponeStrategy;
-		const loadDeferEnabled =
-			advSettings.enableLoadBasedDefer !== false ||
-			advSettings.enableHorizonSmoothing !== false;
-		if (
-			!loadDeferEnabled &&
-			postponeStrategy !== "off" &&
-			candidates.length > 0
-		) {
-			const AUTO_POSTPONE_CFG: Record<
-				string,
-				{ priorityThreshold: number; postponeDays: number }
-			> = {
-				gentle: { priorityThreshold: 3, postponeDays: 1 },
-				aggressive: { priorityThreshold: 5, postponeDays: 3 },
-			};
-			const totalCost = candidates.reduce((sum, b) => {
-				const cost =
-					b.stats.impressions > 0 && b.stats.effectiveReadingTimeSec > 0
-						? b.stats.effectiveReadingTimeSec / b.stats.impressions / 60
-						: 2;
-				return sum + cost;
-			}, 0);
-			const isOverloaded = totalCost > timeBudgetMinutes * 1.5;
-
-			if (isOverloaded) {
-				const cfg = AUTO_POSTPONE_CFG[postponeStrategy];
-				if (cfg) {
-					const postponeUpdates: Array<{
-						chunkId: string;
-						data: { scheduleStatus: IRBlockStatus; nextRepDate: number };
-					}> = [];
-					const remaining: IRBlockV4[] = [];
-					for (const block of candidates) {
-						if (block.priorityEff <= cfg.priorityThreshold) {
-							const newDate =
-								Date.now() + cfg.postponeDays * 24 * 60 * 60 * 1000;
-							postponeUpdates.push({
-								chunkId: block.id,
-								data: { scheduleStatus: "queued", nextRepDate: newDate },
-							});
-						} else {
-							remaining.push(block);
-						}
-					}
-					if (postponeUpdates.length > 0) {
-						await this.chunkAdapter.batchUpdateChunkSchedules(postponeUpdates);
-						candidates = remaining;
-						logger.info(
-							`[IRV4SchedulerService] 自动后推 ${postponeUpdates.length} 个低优先级块 (策略=${postponeStrategy})`,
-						);
-					}
-				}
-			}
-		}
-
-		const generatedQueue = await this.generateUnifiedQueue(
-			candidates,
-			timeBudgetMinutes,
-			currentSourcePath,
-		);
-
-		let queue: IRBlockV4[];
-		let activeBlockId: string | null = null;
-
-		if (activeBlock) {
-			activeBlockId = activeBlock.id;
-			queue = [
-				activeBlock,
-				...generatedQueue.queue.filter((b) => b.id !== activeBlock.id),
-			];
-		} else {
-			queue = [...generatedQueue.queue];
-		}
-
-		if (!activeBlock && markActive && queue.length > 0) {
-			const first = queue[0];
-			if (first.status === "scheduled") {
-				const updatedFirst = this.stateMachine.transitionToActive(first);
-				queue[0] = updatedFirst;
-				activeBlockId = updatedFirst.id;
-
-				if (isPdfBookmarkTaskId(updatedFirst.id)) {
-					await this._pdfBookmarkTaskService.updateTaskFromBlock(updatedFirst);
-					await this._pdfBookmarkTaskService.recordTaskInteraction(
-						updatedFirst.id,
-						0,
-						{},
-					);
-					persistedTransitions++;
-				} else if (isEpubBookmarkTaskId(updatedFirst.id)) {
-					await this._epubBookmarkTaskService.updateTaskFromBlock(updatedFirst);
-					await this._epubBookmarkTaskService.recordTaskInteraction(
-						updatedFirst.id,
-						0,
-						{},
-					);
-					persistedTransitions++;
-				} else {
-					await this.chunkAdapter.updateChunkSchedule(updatedFirst.id, {
-						scheduleStatus: updatedFirst.status,
-					});
-					await this.chunkAdapter.recordChunkInteraction(
-						updatedFirst.id,
-						0,
-						{},
-					);
-					persistedTransitions++;
-				}
-			}
-		}
-
-		return {
-			queue,
-			totalEstimatedMinutes: generatedQueue.totalEstimatedMinutes,
-			stats: {
-				...generatedQueue.stats,
-				persistedTransitions,
-				activeBlockId,
-			},
-		};
-	}
-
-	private async generateUnifiedQueue(
-		candidates: IRBlockV4[],
-		timeBudgetMinutes: number,
-		currentSourcePath: string | null,
-	): Promise<{
-		queue: IRBlockV4[];
-		totalEstimatedMinutes: number;
-		stats: {
-			candidateCount: number;
-			scheduledCount: number;
-			groupDistribution: Record<string, number>;
-			overBudget: boolean;
-			overBudgetRatio: number;
-		};
-	}> {
-		const plannedItems = candidates.map((block) =>
-			this.toPlannedItem(block, currentSourcePath),
-		);
-		const advSettings = this.getAdvancedSettingsSnapshot();
-		await this.applyTagGroupPriorityBiases(plannedItems, advSettings);
-		const plan = this.planGenerator.generatePlan(plannedItems, {
-			horizonDays: advSettings.horizonSpreadDays ?? 7,
-			dailyBudgetMinutes: timeBudgetMinutes,
-			enableInterleaving: advSettings.interleaveMode !== false,
-			maxConsecutiveSameTopic: advSettings.maxConsecutiveSameTopic ?? 3,
-			flowStretchPercent: advSettings.flowStretchPercent,
-			enableLoadBasedDefer: advSettings.enableLoadBasedDefer,
-			maxEstimatedMinutesPerItem: advSettings.maxEstimatedMinutesPerItem,
-			dailyReadingPointCap: advSettings.dailyReadingPointCap,
-			dailyReadingPointStretchCap: advSettings.dailyReadingPointStretchCap,
-			enableHorizonSmoothing: advSettings.enableHorizonSmoothing,
-			interleaveProfile: advSettings.interleaveProfile,
-			maxTopicSharePercent: advSettings.maxTopicSharePercent,
-		});
-
-		if (
-			advSettings.enableLoadBasedDefer !== false &&
-			plan.loadDeferrals.length > 0
-		) {
-			await applyLoadDeferralsFromPlan(this.app, plan.loadDeferrals, {
-				reason: "ui_refresh",
-				persistDeferrals: false,
-			});
-		}
-
-		const today = new Date();
-		today.setHours(0, 0, 0, 0);
-		const todayKey = `${today.getFullYear()}-${String(
-			today.getMonth() + 1,
-		).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-		const todayItems = plan.itemsByDate.get(todayKey) || [];
-		const byId = new Map(candidates.map((block) => [block.id, block]));
-		const queue = todayItems
-			.map((item) => byId.get(item.id))
-			.filter(Boolean) as IRBlockV4[];
-		const totalEstimatedMinutes = todayItems.reduce(
-			(sum, item) => sum + item.estimatedMinutes,
-			0,
-		);
-		const groupDistribution: Record<string, number> = {};
-
-		for (const block of queue) {
-			const groupId = block.meta?.tagGroup || "default";
-			groupDistribution[groupId] = (groupDistribution[groupId] || 0) + 1;
-		}
-
-		if (queue.length > 0) {
-			logger.info(
-				`[IRV4SchedulerService] 统一计划生成器产出今日队列: candidate=${
-					candidates.length
-				}, queue=${queue.length}, est=${totalEstimatedMinutes.toFixed(
-					1,
-				)}min/${timeBudgetMinutes}min`,
-			);
-			return {
-				queue,
-				totalEstimatedMinutes,
-				stats: {
-					candidateCount: candidates.length,
-					scheduledCount: queue.length,
-					groupDistribution,
-					overBudget: totalEstimatedMinutes > timeBudgetMinutes,
-					overBudgetRatio:
-						timeBudgetMinutes > 0
-							? totalEstimatedMinutes / timeBudgetMinutes
-							: 0,
-				},
-			};
-		}
-
-		logger.info(
-			"[IRV4SchedulerService] 统一计划生成器未产出今日队列，回退到 DRR 生成器",
-		);
-		return this.queueGenerator.generateQueue(
-			candidates,
-			Object.fromEntries(
-				candidates.map((block) => [block.id, this.resolveTopicKey(block)]),
-			),
-			undefined,
-			timeBudgetMinutes,
-			currentSourcePath,
-		);
-	}
-
-	private resolveTopicKey(block: IRBlockV4): string {
-		const tagGroup = String(block.meta?.tagGroup || "").trim();
-		if (tagGroup && tagGroup !== "default") {
-			return `tag:${tagGroup}`;
-		}
-		return `source:${block.sourcePath}`;
-	}
-
-	private async applyTagGroupPriorityBiases(
-		items: IRPlannedScheduleItem[],
-		advSettings: ReturnType<
-			IRV4SchedulerService["getAdvancedSettingsSnapshot"]
-		>,
-	): Promise<void> {
-		if (advSettings.enableTagGroupPrior === false || items.length === 0) {
-			for (const item of items) {
-				item.tagGroupPriorityBias = 0;
-			}
-			return;
-		}
-
-		const uniqueGroupIds = Array.from(
-			new Set(
-				items
-					.map((item) => String(item.tagGroupId || "default").trim())
-					.filter((groupId) => groupId && groupId !== "default"),
-			),
-		);
-		const biasByGroup = new Map<string, number>();
-		await Promise.all(
-			uniqueGroupIds.map(async (groupId) => {
-				const profile = await this.tagGroupService.getProfile(groupId);
-				biasByGroup.set(
-					groupId,
-					computeTagGroupPriorityBias(profile, {
-						groupId,
-						defaultIntervalFactor: advSettings.defaultIntervalFactor,
-					}),
-				);
-			}),
-		);
-
-		for (const item of items) {
-			const groupId = String(item.tagGroupId || "default").trim() || "default";
-			const bias = biasByGroup.get(groupId) ?? 0;
-			item.tagGroupPriorityBias = bias;
-			item.explanation.secondaryReasons =
-				item.explanation.secondaryReasons.filter(
-					(reason) => !reason.startsWith("标签组倾向 "),
-				);
-			if (Math.abs(bias) >= 0.05) {
-				item.explanation.secondaryReasons.push(
-					`标签组倾向 ${bias > 0 ? "+" : ""}${bias.toFixed(2)}`,
-				);
-			}
-		}
-	}
-
-	private toPlannedItem(
-		block: IRBlockV4,
-		currentSourcePath: string | null,
-	): IRPlannedScheduleItem {
-		const estimatedMinutes =
-			block.stats.impressions > 0 && block.stats.effectiveReadingTimeSec > 0
-				? block.stats.effectiveReadingTimeSec / block.stats.impressions / 60
-				: 2;
-		const nextReviewDate =
-			block.nextRepDate > 0 ? new Date(block.nextRepDate) : null;
-		const sourceType = isPdfBookmarkTaskId(block.id)
-			? "pdf"
-			: isEpubBookmarkTaskId(block.id)
-			? "epub"
-			: "chunk";
-		const sequenceMeta = readSequenceMeta(
-			(block.meta || {}) as unknown as Record<string, unknown>,
-		);
-
-		return {
-			id: block.id,
-			title: block.blockId || block.id,
-			sourceFile: block.sourcePath,
-			topicKey: this.resolveTopicKey(block),
-			tagGroupId: String(block.meta?.tagGroup || "default").trim() || "default",
-			priority: block.priorityUi ?? block.priorityEff ?? 5,
-			intervalDays: block.intervalDays ?? 1,
-			scheduleStatus: block.status,
-			nextRepDate: block.nextRepDate,
-			nextReviewDate,
-			createdAt:
-				typeof block.createdAt === "number" && block.createdAt > 0
-					? block.createdAt
-					: undefined,
-			updatedAt:
-				typeof block.updatedAt === "number" && block.updatedAt > 0
-					? block.updatedAt
-					: undefined,
-			estimatedMinutes,
-			sourceType,
-			...sequenceMeta,
-			explanation: this.buildQueueExplanation(
-				block,
-				estimatedMinutes,
-				currentSourcePath,
-			),
-		};
-	}
-
-	private buildQueueExplanation(
-		block: IRBlockV4,
-		estimatedMinutes: number,
-		currentSourcePath: string | null,
-	): IRScheduleExplanation {
-		const scoreBreakdown = this.profileService.computeProfile({
-			scheduleStatus: block.status,
-			nextRepDate: block.nextRepDate,
-			manualPriority: block.priorityUi,
-			effectivePriority: block.priorityEff,
-			intervalDays: block.intervalDays,
-			estimatedMinutes,
-			stats: block.stats,
-			nowMs: Date.now(),
-			continuityHint:
-				currentSourcePath && currentSourcePath === block.sourcePath ? 3 : 0,
-		});
-
-		return {
-			primaryReason: "由统一今日计划生成器选入会话队列",
-			secondaryReasons: [
-				`重要性 ${scoreBreakdown.importanceScore.toFixed(1)}`,
-				`紧迫性 ${scoreBreakdown.urgencyScore.toFixed(1)}`,
-				`连续性 ${scoreBreakdown.continuityScore.toFixed(1)}`,
-			],
-			manualPriority: block.priorityUi,
-			effectivePriority: block.priorityEff,
-			isOverdue: block.nextRepDate > 0 && block.nextRepDate < Date.now(),
-			overdueDays:
-				block.nextRepDate > 0 && block.nextRepDate < Date.now()
-					? Math.max(
-							1,
-							Math.floor(
-								(Date.now() - block.nextRepDate) / (24 * 60 * 60 * 1000),
-							),
-					  )
-					: 0,
-			hasManualSchedule: Boolean(block.meta?.manualSchedulePinnedDateKey),
-			estimatedMinutes,
-			scoreBreakdown,
-			compositeScore: scoreBreakdown.compositeScore,
-		};
 	}
 
 	/**
@@ -1036,9 +375,8 @@ export class IRV4SchedulerService {
 			4: -1, // 掌握 → 优先级-1
 		};
 		const priorityDelta = ratingPriorityAdjust[data.rating] || 0;
-		const newPriorityUi = Math.max(
-			0,
-			Math.min(10, data.priorityUi + priorityDelta),
+		const newPriorityUi = clampParagraphPriorityUi(
+			data.priorityUi + priorityDelta,
 		);
 
 		// 更新优先级（使用时间感知 EWMA，读取 halfLifeDays 设置）
@@ -1057,46 +395,19 @@ export class IRV4SchedulerService {
 			priorityEff: newPriorityEff,
 		};
 
-		// 4. 状态迁移: active → queued（重新入队）
-		// 读取用户配置的间隔因子和最大间隔
-		const mBase = advancedSettings.defaultIntervalFactor ?? M_BASE;
-		const maxInterval = advancedSettings.maxIntervalDays ?? 365;
-
-		if (updatedBlock.status === "active") {
-			updatedBlock = this.stateMachine.transitionBackToQueued(
-				updatedBlock,
-				mBase,
-				mGroup,
-				maxInterval,
-			);
-		} else if (updatedBlock.status === "scheduled") {
-			updatedBlock = this.stateMachine.transitionToActive(updatedBlock);
-			updatedBlock = this.stateMachine.transitionBackToQueued(
-				updatedBlock,
-				mBase,
-				mGroup,
-				maxInterval,
-			);
-		} else {
-			const newInterval = calculateNextInterval(
-				updatedBlock.intervalDays || 1,
-				mBase,
-				mGroup,
-				updatedBlock.priorityEff,
-				maxInterval,
-			);
-			const newNextRepDate = calculateNextRepDate(newInterval);
-			updatedBlock = {
-				...updatedBlock,
-				intervalDays: newInterval,
-				nextRepDate: newNextRepDate,
-				status: "queued" as IRBlockStatus,
-				updatedAt: now,
-			};
-		}
+		// 4. 与月历强化/正常/放缓共用 ModePreview 间隔真源（按评分映射档位）
+		const scheduleMode = mapCompletionRatingToScheduleMode(data.rating);
+		updatedBlock = computeScheduleModeAdjustedBlock(updatedBlock, scheduleMode, {
+			block: updatedBlock,
+			advancedSettings,
+			tagGroupIntervalFactor: mGroup,
+		});
+		updatedBlock = {
+			...updatedBlock,
+			updatedAt: now,
+		};
 
 		// 5. 持久化调度（L0 mutator 单写者）；完成=已处理，清零推迟计数
-		updatedBlock = clearManualPostponeCount(updatedBlock);
 		await persistBlockScheduleState(this.app, blockV4, updatedBlock);
 
 		if (isPdfBookmarkTaskId(updatedBlock.id)) {
@@ -1434,17 +745,7 @@ export class IRV4SchedulerService {
 		await this.initialize();
 
 		const updatedBlock = this.stateMachine.transitionToSuspended(blockV4);
-
-		// 持久化
-		if (isPdfBookmarkTaskId(updatedBlock.id)) {
-			await this._pdfBookmarkTaskService.updateTaskFromBlock(updatedBlock);
-		} else if (isEpubBookmarkTaskId(updatedBlock.id)) {
-			await this._epubBookmarkTaskService.updateTaskFromBlock(updatedBlock);
-		} else {
-			await this.chunkAdapter.updateChunkSchedule(updatedBlock.id, {
-				scheduleStatus: "suspended",
-			});
-		}
+		await persistBlockScheduleState(this.app, blockV4, updatedBlock);
 
 		logger.info(`[IRV4SchedulerService] suspendBlockV4: ${updatedBlock.id}`);
 
@@ -1485,22 +786,14 @@ export class IRV4SchedulerService {
 			updatedBlock = {
 				...blockV4,
 				status: "queued" as IRBlockStatus,
+				doneReason: undefined,
+				doneAt: undefined,
 				nextRepDate: Date.now(),
 				updatedAt: Date.now(),
 			};
 		}
 
-		// 持久化
-		if (isPdfBookmarkTaskId(updatedBlock.id)) {
-			await this._pdfBookmarkTaskService.updateTaskFromBlock(updatedBlock);
-		} else if (isEpubBookmarkTaskId(updatedBlock.id)) {
-			await this._epubBookmarkTaskService.updateTaskFromBlock(updatedBlock);
-		} else {
-			await this.chunkAdapter.updateChunkSchedule(updatedBlock.id, {
-				scheduleStatus: updatedBlock.status,
-				nextRepDate: updatedBlock.nextRepDate,
-			});
-		}
+		await persistBlockScheduleState(this.app, blockV4, updatedBlock);
 
 		logger.info(`[IRV4SchedulerService] resumeBlockV4: ${updatedBlock.id}`);
 
@@ -1547,19 +840,7 @@ export class IRV4SchedulerService {
 			};
 		}
 
-		// 持久化
-		if (isPdfBookmarkTaskId(updatedBlock.id)) {
-			await this._pdfBookmarkTaskService.updateTaskFromBlock(updatedBlock);
-		} else if (isEpubBookmarkTaskId(updatedBlock.id)) {
-			await this._epubBookmarkTaskService.updateTaskFromBlock(updatedBlock);
-		} else {
-			await this.chunkAdapter.updateChunkSchedule(updatedBlock.id, {
-				scheduleStatus: "done",
-				doneReason: "archived",
-				doneAt: updatedBlock.doneAt,
-			});
-		}
-
+		await persistBlockScheduleState(this.app, blockV4, updatedBlock);
 		await this.storageService.markMarkdownSourceArchived(updatedBlock.sourcePath);
 
 		// 记录会话（归档）
@@ -1614,18 +895,7 @@ export class IRV4SchedulerService {
 			};
 		}
 
-		// 持久化
-		if (isPdfBookmarkTaskId(updatedBlock.id)) {
-			await this._pdfBookmarkTaskService.updateTaskFromBlock(updatedBlock);
-		} else if (isEpubBookmarkTaskId(updatedBlock.id)) {
-			await this._epubBookmarkTaskService.updateTaskFromBlock(updatedBlock);
-		} else {
-			await this.chunkAdapter.updateChunkSchedule(updatedBlock.id, {
-				scheduleStatus: "removed",
-				doneReason: "removed",
-				doneAt: updatedBlock.doneAt,
-			});
-		}
+		await persistBlockScheduleState(this.app, blockV4, updatedBlock);
 
 		logger.info(`[IRV4SchedulerService] removeBlockV4: ${updatedBlock.id}`);
 
@@ -1814,7 +1084,11 @@ export class IRV4SchedulerService {
 		newPriorityUi: number,
 		reason: string,
 	): IRBlockV4 {
-		return this.stateMachine.updatePriority(blockV4, newPriorityUi, reason);
+		return this.stateMachine.updatePriority(
+			blockV4,
+			clampParagraphPriorityUi(newPriorityUi, blockV4.priorityUi ?? 5),
+			reason,
+		);
 	}
 
 	private async createScheduleModeAdjustedBlock(
@@ -1987,18 +1261,7 @@ export class IRV4SchedulerService {
 		await this.initialize();
 
 		const updatedBlock = this.stateMachine.forceReactivate(blockV4);
-
-		// 持久化
-		if (isPdfBookmarkTaskId(updatedBlock.id)) {
-			await this._pdfBookmarkTaskService.updateTaskFromBlock(updatedBlock);
-		} else if (isEpubBookmarkTaskId(updatedBlock.id)) {
-			await this._epubBookmarkTaskService.updateTaskFromBlock(updatedBlock);
-		} else {
-			await this.chunkAdapter.updateChunkSchedule(updatedBlock.id, {
-				scheduleStatus: updatedBlock.status,
-				nextRepDate: updatedBlock.nextRepDate,
-			});
-		}
+		await persistBlockScheduleState(this.app, blockV4, updatedBlock);
 
 		logger.info(
 			`[IRV4SchedulerService] forceReactivateBlockV4: ${updatedBlock.id}`,

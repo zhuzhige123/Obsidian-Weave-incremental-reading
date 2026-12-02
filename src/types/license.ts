@@ -15,6 +15,19 @@ export type LicenseEntitlement =
 
 export type LicenseSource = "local" | "inherited";
 
+/** 赞助署名展示偏好：公开昵称或默默支持（匿名） */
+export type SponsorDisplayPreference = "named" | "anonymous";
+
+/**
+ * 赞助人资料（昵称 / 默默支持）与云端的同步状态。
+ * 与设备席位 cloudSync 分开，避免互相干扰。
+ */
+export interface SponsorProfileSyncInfo {
+	status: "pending" | "synced" | "failed";
+	syncedAt?: string;
+	errorMessage?: string;
+}
+
 /**
  * 云端同步状态
  */
@@ -25,6 +38,11 @@ export interface CloudSyncInfo {
 	syncedAt: string;
 	/** 上次验证时间 */
 	lastValidatedAt: string;
+	/**
+	 * Persisted across restarts: cloud was unreachable after a soft offline keep.
+	 * Blocks the durable 7-day skip until a real online cloud OK clears it.
+	 */
+	needsOnlineReconcile?: boolean;
 	/** 设备ID */
 	deviceId?: string;
 	/** 已使用设备数 */
@@ -61,6 +79,18 @@ export interface LicenseInfo {
 	fingerprintVersion?: number;
 	/** 绑定的邮箱（云端激活必需） */
 	boundEmail?: string;
+	/**
+	 * 赞助人昵称（公开致谢名单展示名）。
+	 * 首次写入后本地锁定；云端以首次绑定为准。
+	 */
+	sponsorNickname?: string;
+	/**
+	 * 署名偏好。未设置时对已激活用户可弹出补全邀请。
+	 * `named` 需同时有 sponsorNickname；`anonymous` 表示默默支持。
+	 */
+	sponsorDisplayPreference?: SponsorDisplayPreference;
+	/** 赞助人资料云端同步状态（与设备席位同步独立） */
+	sponsorProfileSync?: SponsorProfileSyncInfo;
 	/** 云端同步状态 */
 	cloudSync?: CloudSyncInfo;
 	/** 用户ID */

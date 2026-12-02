@@ -4,7 +4,7 @@
       "title": "이 플러그인은 무엇인가",
       "paragraphs": [
         "Weave Incremental Reading은 「나중에 읽기」를 지속 가능한 큐로 바꿉니다. Markdown, PDF, Canvas, 웹 페이지, EPUB 등의 자료를 스케줄 가능한 읽기 포인트로 만들어 이어 읽고 원문으로 돌아갈 수 있습니다.",
-        "독립형 증분 읽기 컨트롤러입니다. Weave 메인 플러그인 및 Weave EPUB Reader와 함께 사용할 수 있으며, 단독으로도 동작합니다."
+        "독립형 증분 읽기 컨트롤러입니다. Weave 메인 플러그인 및 Weave Reader와 함께 사용할 수 있으며, 단독으로도 동작합니다."
       ]
     },
     {
@@ -141,7 +141,7 @@
             "Vault 링크 / 블록 참조: [[Note]], [[Note#^blockId]]",
             "PDF++ 선택 영역 또는 북마크 링크(PDF 콜아웃 내부 링크 포함)",
             "Canvas 노드: [[board.canvas#^nodeId]]",
-            "EPUB 위치 링크(Weave EPUB Reader 필요)"
+            "EPUB 위치 링크(Weave Reader 필요)"
           ]
         }
       ]
@@ -202,7 +202,7 @@
           "heading": "PDF / EPUB (premium)",
           "items": [
             "목차에서 이어 읽기 정보가 포함된 북마크형 읽기 포인트를 만듭니다.",
-            "EPUB 목차 파싱은 Weave EPUB Reader에 의존합니다."
+            "EPUB 목차 파싱은 Weave Reader에 의존합니다."
           ]
         }
       ]
@@ -249,11 +249,11 @@
       ]
     },
     {
-      "title": "Weave EPUB Reader 선택",
+      "title": "Weave Reader 선택",
       "paragraphs": [
         "추가: 리더 선택 영역에서 「Add to incremental reading」, 또는 EPUB 위치 링크 붙여넣기. 하이라이트만으로는 읽기 포인트가 되지 않습니다.",
         "이어 읽기: obsidian://weave-epub-reader 프로토콜로 열고 CFI / 장으로 위치를 찾습니다.",
-        "필요: Weave EPUB Reader."
+        "필요: Weave Reader."
       ]
     },
     {
@@ -316,13 +316,13 @@
       "title": "Weave란",
       "paragraphs": [
         "Weave는 읽기 → 캡처 → 스케줄 → 복습을 중심으로 구성된 Obsidian 플러그인 모음입니다.",
-        "Weave EPUB Reader는 Vault 내 읽기와 발췌를 담당하고, Weave 메인 플러그인은 덱, 퀴즈, 카드 생성을 담당하며, Weave Incremental Reading(이 플러그인)은 읽기 큐와 캘린더를 담당합니다."
+        "Weave Reader는 Vault 내 읽기와 발췌를 담당하고, Weave 메인 플러그인은 덱, 퀴즈, 카드 생성을 담당하며, Weave Incremental Reading(이 플러그인)은 읽기 큐와 캘린더를 담당합니다."
       ],
       "listGroups": [
         {
           "heading": "역할 분담",
           "items": [
-            "Weave EPUB Reader: Obsidian에서 책 읽기, 하이라이트/발췌 관리, 노트·Canvas·덱과 연결.",
+            "Weave Reader: Obsidian에서 책 읽기, 하이라이트/발췌 관리, 노트·Canvas·덱과 연결.",
             "Weave 메인 플러그인: 모든 출처 발췌를 추적 가능한 기억 카드로 변환, 여러 보기에서 관리, FSRS로 복습.",
             "Weave Incremental Reading: 「나중에 읽기」를 토픽과 월간 캘린더로 스케줄되는 읽기 포인트 큐로 전환."
           ]
@@ -365,7 +365,7 @@
       ]
     },
     {
-      "title": "Weave EPUB Reader",
+      "title": "Weave Reader",
       "paragraphs": [
         "Vault 안에서 EPUB 및 관련 형식을 열고, 읽으면서 발췌하며, 책 위치를 노트 및 증분 읽기 포인트에 딥 링크합니다."
       ],
@@ -386,7 +386,7 @@
         {
           "items": [
             "큐만: 이 플러그인만 설치.",
-            "EPUB 장 읽기/이어 읽기도: 이 플러그인 + Weave EPUB Reader.",
+            "EPUB 장 읽기/이어 읽기도: 이 플러그인 + Weave Reader.",
             "카드 생성 및 복습도: 이 플러그인 + Weave 메인 플러그인.",
             "전체 루프(읽기 → 캡처 → 스케줄 → 복습): 세 플러그인 모두 설치."
           ]

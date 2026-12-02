@@ -203,7 +203,9 @@ export async function ensureVaultReadingTargetScheduled(options: {
 		}
 
 		existing.updatedAt = now;
-		await options.storage.saveChunkData(existing);
+		await options.storage.saveChunkData(existing, {
+			skipScheduleCacheInvalidate: true,
+		});
 		return { result: "updated", pointId: existing.chunkId };
 	}
 
@@ -226,6 +228,8 @@ export async function ensureVaultReadingTargetScheduled(options: {
 		chunk.priorityUi = nextPriorityUi;
 		chunk.priorityEff = nextPriorityUi;
 	}
-	await options.storage.saveChunkData(chunk);
+	await options.storage.saveChunkData(chunk, {
+		skipScheduleCacheInvalidate: true,
+	});
 	return { result: "created", pointId: chunk.chunkId };
 }

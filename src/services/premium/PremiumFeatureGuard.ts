@@ -15,6 +15,12 @@ import {
 } from "../../utils/license-state";
 import { licenseManager } from "../../utils/licenseManager";
 import {
+	classifyLicenseValidationError,
+	pickPreferredLicenseValidationIssue,
+	type LicenseValidationIssue,
+} from "../../utils/license-validation-issue";
+import { resolveProductOfflineAvailableExpiresAtMs } from "../../utils/license-validation-lease";
+import {
 	IR_FEATURE_METADATA,
 	IR_PREMIUM_BENEFIT_FEATURE_ORDER,
 	IR_PREMIUM_FEATURES,
@@ -63,10 +69,25 @@ export class PremiumFeatureGuard {
 	public isPremiumActive: Writable<boolean>;
 
 	/**
+	 * True while cloud/local license validation is in flight.
+	 */
+	public isLicenseVerificationPending: Writable<boolean>;
+
+	/**
+	 * Last runtime validation failure when a candidate exists but premium is inactive.
+	 */
+	public lastValidationIssue: Writable<LicenseValidationIssue | null>;
+
+	/**
 	 * 是否显示高级功能预览入口
 	 * 兼容新版 UI 的公开分支降级实现
 	 */
 	public premiumFeaturesPreviewEnabled: Writable<boolean>;
+
+	/**
+	 * Soft-offline “available offline” window end (ms). Null when fully online or inactive.
+	 */
+	public offlineGraceExpiresAtMs: Writable<number | null>;
 
 	/**
 	 * 验证缓存
@@ -82,12 +103,18 @@ export class PremiumFeatureGuard {
 	 */
 	private readonly CACHE_DURATION = 5 * 60 * 1000;
 
+	/** Guards concurrent updateLicenseState completions. */
+	private licenseStateEpoch = 0;
+
 	/**
 	 * 私有构造函数，确保单例
 	 */
 	private constructor() {
 		this.isPremiumActive = writable(false);
+		this.isLicenseVerificationPending = writable(false);
+		this.lastValidationIssue = writable(null);
 		this.premiumFeaturesPreviewEnabled = writable(false);
+		this.offlineGraceExpiresAtMs = writable(null);
 	}
 
 	/**
@@ -100,6 +127,35 @@ export class PremiumFeatureGuard {
 		return PremiumFeatureGuard.instance;
 	}
 
+	private applyEffectiveState(
+		effectiveState: EffectiveLicenseState,
+		issue: LicenseValidationIssue | null = null,
+		offlineGraceExpiresAtMs?: number | null
+	): void {
+		this.effectiveState = effectiveState;
+		this.isPremiumActive.set(effectiveState.isPremiumActive);
+		this.lastValidationIssue.set(effectiveState.isPremiumActive ? null : issue);
+		if (offlineGraceExpiresAtMs !== undefined) {
+			this.offlineGraceExpiresAtMs.set(
+				effectiveState.isPremiumActive ? offlineGraceExpiresAtMs : null
+			);
+		} else if (!effectiveState.isPremiumActive) {
+			this.offlineGraceExpiresAtMs.set(null);
+		}
+	}
+
+	getCandidateEffectiveState(): EffectiveLicenseState {
+		return resolveEffectiveLicenseState({
+			product: this.currentProduct,
+			localLicenses: this.localLicenses,
+			inheritedLicenses: this.inheritedLicenses,
+		});
+	}
+
+	getLastValidationIssue(): LicenseValidationIssue | null {
+		return get(this.lastValidationIssue);
+	}
+
 	/**
 	 * 用本地许可证元数据快速推导高级功能状态，避免启动时阻塞在指纹/云端校验。
 	 */
@@ -108,47 +164,141 @@ export class PremiumFeatureGuard {
 		localLicenses?: LicenseInfo[];
 		inheritedLicenses?: LicenseInfo[];
 	}): void {
+		this.licenseStateEpoch++;
+		this.clearCache();
 		this.currentProduct = input.product;
 		this.localLicenses = input.localLicenses ?? [];
 		this.inheritedLicenses = input.inheritedLicenses ?? [];
-		const effectiveState = resolveEffectiveLicenseState({
+		this.effectiveState = resolveEffectiveLicenseState({
 			product: this.currentProduct,
-			localLicenses: this.localLicenses,
-			inheritedLicenses: this.inheritedLicenses,
 		});
-		this.effectiveState = effectiveState;
-		this.isPremiumActive.set(effectiveState.isPremiumActive);
+		this.isPremiumActive.set(false);
+		this.lastValidationIssue.set(null);
+		this.offlineGraceExpiresAtMs.set(null);
+		const hasCandidate =
+			this.localLicenses.some((license) => license.isActivated) ||
+			this.inheritedLicenses.some((license) => license.isActivated);
+		this.isLicenseVerificationPending.set(hasCandidate);
 	}
 
 	/**
 	 * 初始化守卫
 	 */
-	async initializeForProduct(input: {
-		product: LicensedProduct;
-		localLicenses?: LicenseInfo[];
-		inheritedLicenses?: LicenseInfo[];
-	}): Promise<void> {
+	async initializeForProduct(
+		input: {
+			product: LicensedProduct;
+			localLicenses?: LicenseInfo[];
+			inheritedLicenses?: LicenseInfo[];
+		},
+		options?: {
+			revalidate?: boolean;
+		}
+	): Promise<void> {
+		if (options?.revalidate === false) {
+			this.applyResolvedLicenses({
+				product: input.product,
+				localLicenses: input.localLicenses,
+				inheritedLicenses: input.inheritedLicenses,
+			});
+			return;
+		}
 		this.primeLicenseState(input);
-		const effectiveState = await this.validateLicenseState();
-		this.effectiveState = effectiveState;
-		this.isPremiumActive.set(effectiveState.isPremiumActive);
+		await this.updateLicenseState({
+			product: input.product,
+			localLicenses: input.localLicenses,
+			inheritedLicenses: input.inheritedLicenses,
+		});
 	}
 
 	/**
-	 * 更新许可证状态
+	 * 更新许可证状态（会重新校验；本地状态已对齐时请用 applyResolvedLicenses）
 	 */
 	async updateLicenseState(input: {
 		product?: LicensedProduct;
 		localLicenses?: LicenseInfo[];
 		inheritedLicenses?: LicenseInfo[];
+		forceCloudValidation?: boolean;
 	}): Promise<void> {
+		const epoch = ++this.licenseStateEpoch;
 		this.clearCache();
 		this.currentProduct = input.product ?? this.currentProduct;
 		this.localLicenses = input.localLicenses ?? this.localLicenses;
 		this.inheritedLicenses = input.inheritedLicenses ?? this.inheritedLicenses;
-		const effectiveState = await this.validateLicenseState();
-		this.effectiveState = effectiveState;
-		this.isPremiumActive.set(effectiveState.isPremiumActive);
+		this.isLicenseVerificationPending.set(true);
+		try {
+			const { effectiveState, issue, offlineGraceExpiresAtMs } =
+				await this.validateLicenseState({
+					forceCloudValidation: input.forceCloudValidation === true,
+				});
+			if (epoch !== this.licenseStateEpoch) {
+				return;
+			}
+			this.applyEffectiveState(effectiveState, issue, offlineGraceExpiresAtMs);
+		} finally {
+			if (epoch === this.licenseStateEpoch) {
+				this.isLicenseVerificationPending.set(false);
+			}
+		}
+	}
+
+	/**
+	 * 应用已对齐的本地许可证状态，不再重复云端校验。
+	 * 用于激活成功、吊销保留凭证、saveSettings、启动对账之后。
+	 */
+	applyResolvedLicenses(input: {
+		product?: LicensedProduct;
+		localLicenses?: LicenseInfo[];
+		inheritedLicenses?: LicenseInfo[];
+		offlineGraceExpiresAtMs?: number | null;
+	}): EffectiveLicenseState {
+		this.licenseStateEpoch++;
+		this.clearCache();
+		this.currentProduct = input.product ?? this.currentProduct;
+		this.localLicenses = input.localLicenses ?? this.localLicenses;
+		this.inheritedLicenses = input.inheritedLicenses ?? this.inheritedLicenses;
+		const effectiveState = resolveEffectiveLicenseState({
+			product: this.currentProduct,
+			localLicenses: this.localLicenses,
+			inheritedLicenses: this.inheritedLicenses,
+		});
+		const provisionalOfflineGraceExpiresAtMs =
+			input.offlineGraceExpiresAtMs !== undefined
+				? input.offlineGraceExpiresAtMs
+				: this.resolveProvisionalOfflineGraceExpiresAtMs(effectiveState);
+		this.applyEffectiveState(effectiveState, null, provisionalOfflineGraceExpiresAtMs);
+		this.isLicenseVerificationPending.set(false);
+		this.validationCache = {
+			isValid: effectiveState.isPremiumActive,
+			timestamp: Date.now(),
+		};
+		return effectiveState;
+	}
+
+	/**
+	 * After restart, keep showing “offline available” when a license still needs online
+	 * reconcile — do not look fully online until cloud OK clears the persisted flag.
+	 */
+	private resolveProvisionalOfflineGraceExpiresAtMs(
+		effectiveState: EffectiveLicenseState,
+	): number | null {
+		if (!effectiveState.isPremiumActive) {
+			return null;
+		}
+		const awaiting = [
+			...effectiveState.localLicenses,
+			...effectiveState.inheritedLicenses,
+		].find(
+			(license) =>
+				license.isActivated &&
+				Boolean(
+					license.cloudSync?.needsOnlineReconcile ||
+						license.cloudSync?.status === "pending",
+				),
+		);
+		if (!awaiting) {
+			return null;
+		}
+		return resolveProductOfflineAvailableExpiresAtMs(awaiting);
 	}
 
 	getEffectiveState(): EffectiveLicenseState {
@@ -307,23 +457,57 @@ export class PremiumFeatureGuard {
 
 	/**
 	 * 验证许可证
-	 * 使用缓存优化性能
+	 * 使用缓存优化性能；失败时不就地吊销，留给设置页显示验证问题相位。
 	 */
-	private async validateLicenseState(): Promise<EffectiveLicenseState> {
-		if (this.validationCache) {
+	private async validateLicenseState(options?: {
+		forceCloudValidation?: boolean;
+	}): Promise<{
+		effectiveState: EffectiveLicenseState;
+		issue: LicenseValidationIssue | null;
+		offlineGraceExpiresAtMs?: number | null;
+	}> {
+		if (!options?.forceCloudValidation && this.validationCache) {
 			const now = Date.now();
 			if (now - this.validationCache.timestamp < this.CACHE_DURATION) {
-				return this.effectiveState;
+				return {
+					effectiveState: this.effectiveState,
+					issue: get(this.lastValidationIssue),
+				};
 			}
 		}
 
+		const issues: LicenseValidationIssue[] = [];
 		const validatedLocalLicenses: LicenseInfo[] = [];
+		let offlineGraceExpiresAtMs: number | null | undefined = undefined;
+
+		const absorbOfflineGrace = (value: number | null | undefined): void => {
+			if (value === undefined) {
+				return;
+			}
+			if (value === null) {
+				offlineGraceExpiresAtMs = null;
+				return;
+			}
+			if (offlineGraceExpiresAtMs === null) {
+				return;
+			}
+			offlineGraceExpiresAtMs =
+				typeof offlineGraceExpiresAtMs === "number"
+					? Math.min(offlineGraceExpiresAtMs, value)
+					: value;
+		};
+
 		for (const license of this.localLicenses) {
 			const validation = await licenseManager.validateCurrentLicense(license, {
 				targetProduct: this.currentProduct,
+				forceCloudValidation: options?.forceCloudValidation === true,
 			});
 			if (validation.isValid) {
 				validatedLocalLicenses.push(license);
+				absorbOfflineGrace(validation.offlineGraceExpiresAtMs);
+			} else if (license.isActivated) {
+				issues.push(classifyLicenseValidationError(validation.error));
+				absorbOfflineGrace(validation.offlineGraceExpiresAtMs);
 			}
 		}
 
@@ -331,9 +515,14 @@ export class PremiumFeatureGuard {
 		for (const license of this.inheritedLicenses) {
 			const validation = await licenseManager.validateCurrentLicense(license, {
 				targetProduct: this.currentProduct,
+				forceCloudValidation: options?.forceCloudValidation === true,
 			});
 			if (validation.isValid) {
 				validatedInheritedLicenses.push(license);
+				absorbOfflineGrace(validation.offlineGraceExpiresAtMs);
+			} else if (license.isActivated) {
+				issues.push(classifyLicenseValidationError(validation.error));
+				absorbOfflineGrace(validation.offlineGraceExpiresAtMs);
 			}
 		}
 
@@ -348,7 +537,20 @@ export class PremiumFeatureGuard {
 			timestamp: Date.now(),
 		};
 
-		return effectiveState;
+		const candidateActive = resolveEffectiveLicenseState({
+			product: this.currentProduct,
+			localLicenses: this.localLicenses,
+			inheritedLicenses: this.inheritedLicenses,
+		}).isPremiumActive;
+
+		return {
+			effectiveState,
+			issue:
+				effectiveState.isPremiumActive || !candidateActive
+					? null
+					: pickPreferredLicenseValidationIssue(issues),
+			...(offlineGraceExpiresAtMs !== undefined ? { offlineGraceExpiresAtMs } : {}),
+		};
 	}
 
 	/**

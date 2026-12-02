@@ -58,7 +58,7 @@ export async function patchDayQueue(
 	});
 	// L1 全日队列已落盘：在 L2/reconcile 窗口内禁止用不完整切片覆盖该日。
 	getSharedIRProjectionRuntime(app).markL1DayQueueFresh([dateKey]);
-	// L1 只写磁盘投影；侧栏已在乐观 UI 中更新。L2 debounced 重算会广播一次 complete_block。
+	// L1 只写磁盘投影；侧栏已在乐观 UI 中更新。L2 debounced 重算会广播 schedule_menu / postpone_block。
 }
 
 export function collectDueDateKeysForScheduleMutation(

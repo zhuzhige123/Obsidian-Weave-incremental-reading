@@ -1,6 +1,8 @@
 import {
 	buildVisibleDayCountsByDate,
 	mergeCalendarDayCountMaps,
+	rebaseCalendarDayCountsForDeckFilter,
+	replaceMonthCalendarDayCounts,
 } from "../IRCalendarDayCountSync";
 import type { ScheduleItem } from "../IRCalendarScheduleItem";
 
@@ -64,5 +66,31 @@ describe("IRCalendarDayCountSync", () => {
 
 		expect(merged.get("2026-06-17")).toBe(3);
 		expect(merged.get("2026-06-18")).toBe(2);
+	});
+
+	it("rebases all-deck heatmap down to visible deck counts on topic switch", () => {
+		const rebased = rebaseCalendarDayCountsForDeckFilter({
+			previousCounts: new Map([
+				["2026-12-02", 20],
+				["2026-12-03", 4],
+			]),
+			visibleCounts: new Map([["2026-12-02", 0]]),
+			extraDateKeys: ["2026-12-02"],
+		});
+		expect(rebased.get("2026-12-02")).toBe(0);
+		expect(rebased.get("2026-12-03")).toBe(0);
+	});
+
+	it("replaces one month of heatmap without touching other months", () => {
+		const replaced = replaceMonthCalendarDayCounts({
+			previousCounts: new Map([
+				["2026-11-30", 9],
+				["2026-12-02", 20],
+			]),
+			monthKey: "2026-12",
+			monthCounts: { "2026-12-02": 2 },
+		});
+		expect(replaced.get("2026-11-30")).toBe(9);
+		expect(replaced.get("2026-12-02")).toBe(2);
 	});
 });

@@ -9,9 +9,13 @@ export const CURRENT_PLUGIN_DISPLAY_VERSION = `v${CURRENT_PLUGIN_VERSION}`;
 /** Permanent Weave / IR license purchase page (ldxp storefront, Mainland China). */
 export const LIFETIME_LICENSE_PURCHASE_URL = "https://pay.ldxp.cn/shop/4IRQ543S";
 
-/** International checkout for EPUB Reader activation (Waffo storefront). */
+/** International checkout for Weave Reader activation (Waffo storefront). */
 export const LIFETIME_LICENSE_PAYPAL_READER_PURCHASE_URL =
 	"https://pancake.waffo.ai/store/obsidian-weave-z0o9emwu/product/PROD_1kbSye1i2mi2RjUpfmRhag?type=onetime&currency=USD";
+
+/** International checkout for Weave Incremental Reading activation (Waffo storefront). */
+export const LIFETIME_LICENSE_PAYPAL_IR_PURCHASE_URL =
+	"https://pancake.waffo.ai/store/obsidian-weave-z0o9emwu/product/PROD_2PjmCneKUKHUf7k2n92eFc?type=onetime&currency=USD";
 
 /** International checkout for Weave series bundle (Waffo storefront). */
 export const WEAVE_SERIES_PAYPAL_PURCHASE_URL =

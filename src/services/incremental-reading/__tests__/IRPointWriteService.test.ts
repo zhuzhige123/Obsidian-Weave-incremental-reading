@@ -552,6 +552,63 @@ describe("IRPointWriteService", () => {
 		expect(result).toBe(true);
 	});
 
+	it("删除带 IR 块锚点的 chunk 点会同步清理源 Markdown 中的 ^IR-…", async () => {
+		const { TFile } = await import("obsidian");
+		const modify = vi.fn(async () => undefined);
+		const read = vi.fn(async () => "段落正文 ^IR-zpv7wxv3\n\n下一段");
+		const file = Object.create(TFile.prototype) as InstanceType<typeof TFile>;
+		Object.assign(file, { extension: "md", path: "Notes/demo.md" });
+		storageSpies.getChunkData.mockResolvedValue({
+			chunkId: "chunk-1",
+			filePath: "Notes/demo.md",
+			meta: {
+				resumeLink: "![[Notes/demo.md#^IR-zpv7wxv3|标题]]",
+			},
+		});
+		const service = new IRPointWriteService({
+			vault: {
+				getAbstractFileByPath: vi.fn(() => file),
+				read,
+				modify,
+			},
+		} as any);
+
+		const result = await service.deletePoint({
+			id: "chunk-1",
+			kind: "chunk",
+		});
+
+		expect(result).toBe(true);
+		expect(storageSpies.deleteChunkData).toHaveBeenCalledWith("chunk-1");
+		expect(modify).toHaveBeenCalledWith(file, "段落正文\n\n下一段");
+	});
+
+	it("删除时不会清理用户自建（非 IR-）块锚点", async () => {
+		const modify = vi.fn(async () => undefined);
+		storageSpies.getChunkData.mockResolvedValue({
+			chunkId: "chunk-2",
+			filePath: "Notes/demo.md",
+			meta: {
+				resumeLink: "![[Notes/demo.md#^user-note|标题]]",
+			},
+		});
+		const service = new IRPointWriteService({
+			vault: {
+				getAbstractFileByPath: vi.fn(),
+				read: vi.fn(),
+				modify,
+			},
+		} as any);
+
+		const result = await service.deletePoint({
+			id: "chunk-2",
+			kind: "chunk",
+		});
+
+		expect(result).toBe(true);
+		expect(modify).not.toHaveBeenCalled();
+	});
+
 	it("删除 chunk 点在运行时缺失时会回退到 legacy points 删除", async () => {
 		storageSpies.getChunkData.mockResolvedValue(null);
 		storageSpies.deleteLegacyPointById.mockResolvedValue(true);

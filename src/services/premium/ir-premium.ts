@@ -14,8 +14,11 @@ const IR_FREE_FEATURE_KEYS = [
 	"calendarAndMarkdown",
 	"topicQueue",
 	"basicScheduling",
-	"markdownImport",
+	"materialImport",
+	"readingPointPriority",
+	"readingPointTrace",
 	"readingPointOps",
+	"analyticsView",
 	"dataManagement",
 ] as const;
 
@@ -47,17 +50,32 @@ function buildIRPremiumFeaturePreviewMeta(): Record<
 	>;
 }
 
+function buildIRExclusiveCommunityItem(): IRFeatureTierPreviewItem {
+	return {
+		title: i18n.t("ir.premium.premiumFeatures.exclusiveCommunity.title"),
+		description: i18n.t(
+			"ir.premium.premiumFeatures.exclusiveCommunity.description",
+		),
+	};
+}
+
+function buildIRPremiumFeaturePreviewItems(): IRFeatureTierPreviewItem[] {
+	const premiumFeaturePreviewMeta = buildIRPremiumFeaturePreviewMeta();
+	return [
+		...IR_PREMIUM_BENEFIT_FEATURE_ORDER.map(
+			(featureId) => premiumFeaturePreviewMeta[featureId],
+		),
+		buildIRExclusiveCommunityItem(),
+	];
+}
+
 export function getIRFeatureTierPreview(): {
 	freeFeatures: IRFeatureTierPreviewItem[];
 	premiumFeatures: IRFeatureTierPreviewItem[];
 } {
-	const freeFeatures = buildIRFreeFeaturePreviewItems();
-	const premiumFeaturePreviewMeta = buildIRPremiumFeaturePreviewMeta();
 	return {
-		freeFeatures,
-		premiumFeatures: IR_PREMIUM_BENEFIT_FEATURE_ORDER.map(
-			(featureId) => premiumFeaturePreviewMeta[featureId],
-		),
+		freeFeatures: buildIRFreeFeaturePreviewItems(),
+		premiumFeatures: buildIRPremiumFeaturePreviewItems(),
 	};
 }
 
@@ -79,9 +97,7 @@ export function getIRPremiumFeaturePreviewContent(featureId: string): {
 		description:
 			featurePreview?.description ?? i18n.t("ir.premium.defaultDescription"),
 		freeFeatures,
-		premiumFeatures: IR_PREMIUM_BENEFIT_FEATURE_ORDER.map(
-			(currentFeatureId) => premiumFeaturePreviewMeta[currentFeatureId],
-		),
+		premiumFeatures: buildIRPremiumFeaturePreviewItems(),
 	};
 }
 

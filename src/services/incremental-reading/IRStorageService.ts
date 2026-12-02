@@ -45,7 +45,6 @@ import {
 	readStringArrayFromUnknown,
 } from "../../utils/unknown-record";
 import { parseYAMLFromContent, setCardProperty } from "../../utils/yaml-utils";
-import { getSharedIRCalendarDayIndexService } from "./IRCalendarDayIndexService";
 import { getSharedIRCalendarQueryService } from "./IRCalendarQueryService";
 import { isFolderSubscriptionChunkPendingAdmission } from "./IRFolderSubscriptionAdmissionService";
 import {
@@ -106,25 +105,51 @@ export class IRStorageService {
 		this.runtimePointProjection = null;
 	}
 
+	/**
+	 * 调度运行时缓存失效。
+	 * - full（默认）：投影/索引/日切片整表/冷启动壳全部丢弃
+	 * - content：内容或调度字段变更；清投影与查询，不抹日索引盘、不强制 bootstrap stale
+	 * - soft：调用方已增量 patch lean 索引；同 content 且跳过 schedule index
+	 */
 	invalidateScheduleRuntimeCaches(options?: {
+		scope?: "full" | "content" | "soft";
+		/** @deprecated 使用 scope:"soft" */
 		skipScheduleIndex?: boolean;
+		/** content/soft 下按日失效 day index；缺省则 dayIndex=none */
+		priorityDateKeys?: string[];
 	}): void {
+		const scope: "full" | "content" | "soft" =
+			options?.scope ??
+			(options?.skipScheduleIndex ? "soft" : "full");
+		const priorityDateKeys = Array.from(
+			new Set(
+				(options?.priorityDateKeys || [])
+					.map((key) => String(key || "").trim())
+					.filter(Boolean),
+			),
+		);
+
 		this.invalidateRuntimePointProjection();
 		getSharedIRWorkspaceSnapshotService(this.app).invalidate();
 		getSharedIRAnalyticsService(this.app).invalidateSnapshotCache();
-		if (!options?.skipScheduleIndex) {
+
+		if (scope !== "soft") {
 			getSharedIRScheduleIndexService(this.app).invalidate();
 		}
-		getSharedIRCalendarQueryService(this.app).invalidate();
-		getSharedIRCalendarDayIndexService(this.app).invalidateAllScopes().catch((error) => {
-			logger.debug(
-				"[IRStorageService] Failed to invalidate calendar day index:",
-				error,
-			);
+
+		if (scope === "full") {
+			getSharedIRCalendarQueryService(this.app).invalidate();
+			getSharedIRScheduleImpactPreviewCoordinator(this.app).invalidate();
+			getSharedIRProjectionRuntime(this.app).markStale();
+			getSharedIRRefreshScheduler(this.app).markBootstrapStale();
+			return;
+		}
+
+		getSharedIRCalendarQueryService(this.app).invalidate({
+			priorityDateKeys,
+			dayIndex: priorityDateKeys.length > 0 ? "keys" : "none",
 		});
 		getSharedIRScheduleImpactPreviewCoordinator(this.app).invalidate();
-		getSharedIRProjectionRuntime(this.app).markStale();
-		getSharedIRRefreshScheduler(this.app).markBootstrapStale();
 	}
 
 	/** 直接从 points 存储按 legacy id 删除，并刷新调度相关缓存。 */
@@ -381,6 +406,27 @@ export class IRStorageService {
 		return String(block.id || "").trim() || "未命名阅读点";
 	}
 
+	/**
+	 * Canvas 节点块用 notes 里的 `?node=` 携带定位；saveBlock 必须一次写出正确 locator，
+	 * 禁止调用方再补一次 syncLegacyPoint。
+	 */
+	private resolveLegacyBlockCanvasNodeId(block: IRBlock): string {
+		const sourcePath = normalizePath(String(block.filePath || "").trim());
+		if (!sourcePath.toLowerCase().endsWith(".canvas")) {
+			return "";
+		}
+		const notes = String(block.notes || "");
+		const match = notes.match(/[?&]node=([^|&\]]+)/i);
+		if (!match?.[1]) {
+			return "";
+		}
+		try {
+			return decodeURIComponent(match[1]).trim();
+		} catch {
+			return String(match[1] || "").trim();
+		}
+	}
+
 	private async syncLegacyBlockToPointStorage(
 		block: IRBlock,
 		decks?: Record<string, IRDeck>,
@@ -393,6 +439,8 @@ export class IRStorageService {
 				String(deck.id || deck.path || deckKey || "").trim() === primaryTopicId,
 		);
 		const sourcePath = normalizePath(String(block.filePath || "").trim());
+		const canvasNodeId = this.resolveLegacyBlockCanvasNodeId(block);
+		const isCanvasNode = Boolean(canvasNodeId);
 
 		await this.getPointStorageService().syncLegacyPoint(
 			{
@@ -438,31 +486,37 @@ export class IRStorageService {
 				sourceType: "legacy-block",
 				sourcePath,
 				pointType: "legacy-block-entry",
-				locatorType: "markdown-block",
-				locator: {
-					filePath: sourcePath,
-					sourcePath,
-					headingPath: Array.isArray(block.headingPath)
-						? [...block.headingPath]
-						: [],
-					headingLevel: block.headingLevel,
-					startLine:
-						typeof block.startLine === "number"
-							? block.startLine
-							: typeof block.blockIndex === "number"
-							? block.blockIndex
-							: 0,
-					endLine:
-						typeof block.endLine === "number"
-							? block.endLine
-							: typeof block.startLine === "number"
-							? block.startLine
-							: 0,
-					contentPreview:
-						typeof block.contentPreview === "string"
-							? block.contentPreview
-							: undefined,
-				},
+				locatorType: isCanvasNode ? "canvas-node" : "markdown-block",
+				locator: isCanvasNode
+					? {
+							canvasPath: sourcePath,
+							nodeId: canvasNodeId,
+							sourcePath,
+					  }
+					: {
+							filePath: sourcePath,
+							sourcePath,
+							headingPath: Array.isArray(block.headingPath)
+								? [...block.headingPath]
+								: [],
+							headingLevel: block.headingLevel,
+							startLine:
+								typeof block.startLine === "number"
+									? block.startLine
+									: typeof block.blockIndex === "number"
+									? block.blockIndex
+									: 0,
+							endLine:
+								typeof block.endLine === "number"
+									? block.endLine
+									: typeof block.startLine === "number"
+									? block.startLine
+									: 0,
+							contentPreview:
+								typeof block.contentPreview === "string"
+									? block.contentPreview
+									: undefined,
+					  },
 				note: typeof block.notes === "string" ? block.notes : undefined,
 				isStarred: Boolean(block.favorite),
 				linkedNotePaths: [],
@@ -520,6 +574,7 @@ export class IRStorageService {
 						typeof block.intervalFactor === "number"
 							? block.intervalFactor
 							: undefined,
+					...(isCanvasNode ? { canvasNodeId } : {}),
 				},
 			},
 			{ preserveExisting: false },
@@ -639,24 +694,23 @@ export class IRStorageService {
 				string,
 				import("../../types/ir-types").IRSourceFileMeta
 			>;
+			throwOnError?: boolean;
 		},
 	): Promise<void> {
 		if (!Array.isArray(chunkList) || chunkList.length === 0) {
 			return;
 		}
 
-		try {
-			const [decks, sources] = await Promise.all([
-				options?.decks ? Promise.resolve(options.decks) : this.getAllDecks(),
-				options?.sourcesById
-					? Promise.resolve(options.sourcesById)
-					: this.getAllSources(),
-			]);
-			for (const chunk of chunkList) {
-				await this.syncChunkPointToNewStorage(chunk, decks, sources);
-			}
-		} catch (error) {
-			logger.warn("[IRStorageService] 批量双写 chunk points 失败", error);
+		const [decks, sources] = await Promise.all([
+			options?.decks ? Promise.resolve(options.decks) : this.getAllDecks(),
+			options?.sourcesById
+				? Promise.resolve(options.sourcesById)
+				: this.getAllSources(),
+		]);
+		for (const chunk of chunkList) {
+			await this.syncChunkPointToNewStorage(chunk, decks, sources, {
+				throwOnError: options?.throwOnError,
+			});
 		}
 	}
 
@@ -922,8 +976,16 @@ export class IRStorageService {
 	/** 获取文件下的所有内容块，并按行号排序。 */
 	async getBlocksByFile(filePath: string): Promise<IRBlock[]> {
 		const blocks = await this.getAllBlocks();
+		const normalizedPath = normalizePath(String(filePath || "").trim());
+		if (!normalizedPath) {
+			return [];
+		}
 		return Object.values(blocks)
-			.filter((block) => block.filePath === filePath)
+			.filter(
+				(block) =>
+					normalizePath(String(block.filePath || "").trim()) ===
+					normalizedPath,
+			)
 			.sort(
 				(a, b) =>
 					(a.startLine ?? a.blockIndex ?? 0) -
@@ -934,21 +996,31 @@ export class IRStorageService {
 	/**
 	 * 保存内容块（版本化存储）
 	 */
-	async saveBlock(block: IRBlock): Promise<void> {
+	async saveBlock(
+		block: IRBlock,
+		options?: { skipScheduleCacheInvalidate?: boolean },
+	): Promise<void> {
 		await this.initialize();
 		await this.syncLegacyBlockToPointStorage(block);
-		this.invalidateScheduleRuntimeCaches();
+		if (!options?.skipScheduleCacheInvalidate) {
+			this.invalidateScheduleRuntimeCaches();
+		}
 	}
 
 	/**
 	 * 批量保存内容块（版本化存储）
+	 * 与 {@link saveBlock} 一致：全部落盘后统一失效调度运行时缓存。
 	 */
 	async saveBlocks(newBlocks: IRBlock[]): Promise<void> {
 		await this.initialize();
+		if (!Array.isArray(newBlocks) || newBlocks.length === 0) {
+			return;
+		}
 		const decks = await this.getAllDecks();
 		for (const block of newBlocks) {
 			await this.syncLegacyBlockToPointStorage(block, decks);
 		}
+		this.invalidateScheduleRuntimeCaches();
 	}
 
 	/**
@@ -2623,7 +2695,10 @@ export class IRStorageService {
 		}
 	}
 
-	/** 批量保存块文件调度数据。 */
+	/**
+	 * 批量保存块文件调度数据。
+	 * 与 {@link saveChunkData} 对齐：默认写失败上抛，并在全部成功后统一失效调度缓存。
+	 */
 	async saveChunkDataBatch(
 		chunkList: import("../../types/ir-types").IRChunkFileData[],
 		options?: {
@@ -2632,16 +2707,24 @@ export class IRStorageService {
 				import("../../types/ir-types").IRSourceFileMeta
 			>;
 			decks?: Record<string, IRDeck>;
+			skipScheduleCacheInvalidate?: boolean;
 		},
 	): Promise<void> {
 		logger.info(
 			`[IRStorageService] ⚡ saveChunkDataBatch 开始: ${chunkList.length} 个块`,
 		);
 		await this.initialize();
+		if (!Array.isArray(chunkList) || chunkList.length === 0) {
+			return;
+		}
 		await this.syncChunkPointsToNewStorage(chunkList, {
 			sourcesById: options?.sourcesById,
 			decks: options?.decks,
+			throwOnError: true,
 		});
+		if (!options?.skipScheduleCacheInvalidate) {
+			this.invalidateScheduleRuntimeCaches();
+		}
 	}
 
 	/** 删除块文件调度数据，并清理相关来源记录。 */
@@ -3145,7 +3228,10 @@ export class IRStorageService {
 					typeof name === "string" && name.trim().length > 0,
 			);
 		await this.updateChunkFileYAMLDeckNames(chunk.filePath, deckNames);
-		await this.syncChunkPointToNewStorage(chunk, validDecks);
+		await this.syncChunkPointToNewStorage(chunk, validDecks, undefined, {
+			throwOnError: true,
+		});
+		this.invalidateScheduleRuntimeCaches({ scope: "content" });
 
 		logger.info(
 			`[IRStorageService] 更新块牌组: ${chunkId}, 牌组数: ${validIds.length}`,

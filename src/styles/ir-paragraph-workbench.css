@@ -1,13 +1,3 @@
-.weave-ir-paragraph-workbench-view,
-.weave-ir-paragraph-workbench-view .view-content {
-	height: 100%;
-	min-height: 0;
-	display: flex;
-	flex-direction: column;
-	overflow: hidden;
-	background-color: var(--background-primary);
-}
-
 .ir-paragraph-workbench {
 	--ir-paragraph-transition-medium: var(--anim-duration-moderate, 0.3s) ease;
 	--ir-paragraph-reading-font-size: calc(
@@ -70,10 +60,6 @@
 	line-height: 1.45;
 }
 
-.ir-paragraph-workbench.is-immersive .ir-paragraph-workbench__experimental-banner {
-	display: none;
-}
-
 .ir-paragraph-workbench__header {
 	display: flex;
 	align-items: center;
@@ -127,6 +113,14 @@
 	font-weight: 600;
 }
 
+.ir-paragraph-workbench__add-block-btn.is-added,
+.ir-paragraph-workbench button.ir-paragraph-workbench__add-block-btn.is-added:hover {
+	color: var(--text-success, var(--text-muted));
+	background: transparent;
+	cursor: default;
+	opacity: 0.92;
+}
+
 .ir-paragraph-workbench__topic-icon,
 .ir-paragraph-workbench__add-block-icon {
 	display: inline-flex;
@@ -147,6 +141,7 @@
 .ir-paragraph-workbench button.ir-paragraph-workbench__ir-btn,
 .ir-paragraph-workbench button.ir-paragraph-workbench__panel-pill,
 .ir-paragraph-workbench button.ir-paragraph-workbench__topic-btn,
+.ir-paragraph-workbench button.ir-paragraph-workbench__add-block-btn,
 .ir-paragraph-workbench button.ir-paragraph-workbench__font-step {
 	border: none;
 	box-shadow: none;
@@ -166,7 +161,8 @@
 .ir-paragraph-workbench button.ir-paragraph-workbench__segment-icon-btn:hover,
 .ir-paragraph-workbench button.ir-paragraph-workbench__ir-btn:hover:not(:disabled),
 .ir-paragraph-workbench button.ir-paragraph-workbench__panel-pill:hover,
-.ir-paragraph-workbench button.ir-paragraph-workbench__topic-btn:hover {
+.ir-paragraph-workbench button.ir-paragraph-workbench__topic-btn:hover,
+.ir-paragraph-workbench button.ir-paragraph-workbench__add-block-btn:hover {
 	color: var(--text-normal);
 	background-color: var(--background-modifier-hover);
 }
@@ -345,7 +341,8 @@
 	flex: 1 1 auto;
 	min-height: 0;
 	display: flex;
-	align-items: center;
+	/* flex-start + child auto margins: center when short, no top-clip when tall. */
+	align-items: flex-start;
 	justify-content: center;
 	overflow-x: hidden;
 	overflow-y: auto;
@@ -362,6 +359,7 @@
 	max-width: min(860px, 100%);
 	gap: 0;
 	min-height: 0;
+	margin-block: auto;
 }
 
 .ir-paragraph-workbench__text-viewport {
@@ -377,7 +375,8 @@
 	scrollbar-color: var(--scrollbar-thumb-bg) transparent;
 	scroll-behavior: smooth;
 	border-radius: clamp(22px, 2.8vw, 30px);
-	padding: clamp(24px, 3vw, 38px) clamp(24px, 3.4vw, 42px);
+	/* Extra top padding so first-line ascenders are not clipped by radius/overflow. */
+	padding: clamp(28px, 3.4vw, 44px) clamp(24px, 3.4vw, 42px) clamp(24px, 3vw, 38px);
 	background-color: var(--background-primary);
 	border: 1px solid color-mix(in srgb, var(--background-modifier-border) 78%, transparent);
 	box-shadow:
@@ -453,6 +452,7 @@ body.styled-scrollbars .ir-paragraph-workbench__text-viewport::-webkit-scrollbar
 
 .ir-paragraph-workbench__text-viewport[data-content-mode="edit"] {
 	padding: 0;
+	/* Let the CM scroller own vertical scroll; avoid clipping first-line glyphs. */
 	overflow: hidden;
 	display: flex;
 	flex-direction: column;
@@ -505,13 +505,24 @@ body.styled-scrollbars .ir-paragraph-workbench__text-viewport::-webkit-scrollbar
 	max-width: 100%;
 	margin: 0;
 	flex: 0 0 auto;
-	padding-top: var(--size-4-2, 8px);
+	/* Keep first-line ascenders clear of viewport clip / badge. */
+	padding-top: var(--size-4-4, 16px);
 	font-size: var(--ir-paragraph-reading-font-size);
 	line-height: var(--ir-paragraph-reading-line-height);
 	letter-spacing: 0.01em;
 	color: var(--text-normal);
 	text-wrap: pretty;
 	user-select: text;
+}
+
+/* MarkdownRenderer / nested blocks inherit Obsidian text size unless forced. */
+.ir-paragraph-workbench__text,
+.ir-paragraph-workbench__text .markdown-preview-view,
+.ir-paragraph-workbench__text .markdown-rendered,
+.ir-paragraph-workbench__text p,
+.ir-paragraph-workbench__text li {
+	font-size: var(--ir-paragraph-reading-font-size);
+	line-height: var(--ir-paragraph-reading-line-height);
 }
 
 .ir-paragraph-workbench__empty {
@@ -575,24 +586,48 @@ body.styled-scrollbars .ir-paragraph-workbench__text-viewport::-webkit-scrollbar
 	background-color: var(--background-modifier-hover);
 }
 
-.ir-paragraph-workbench__priority-panel,
-.ir-paragraph-workbench__schedule-panel {
-	width: 100%;
-	padding: 14px 16px;
-	border-radius: 14px;
-	border: 1px solid color-mix(in srgb, var(--background-modifier-border) 78%, transparent);
-	background: linear-gradient(
-		180deg,
-		color-mix(in srgb, var(--background-secondary) 94%, transparent),
-		color-mix(in srgb, var(--background-primary) 88%, transparent)
-	);
+.ir-paragraph-workbench__undo-count {
+	margin-left: 4px;
+	font-size: 11px;
+	font-weight: 700;
+	color: var(--text-faint);
+	font-variant-numeric: tabular-nums;
 }
 
-.ir-paragraph-workbench__priority-panel .ir-priority-slider {
+.ir-paragraph-workbench-meta-floating-menu {
+	/* Stay above ResizableModal overlay (--layer-modal ≈ 50). */
+	z-index: calc(var(--layer-modal, 50) + 40) !important;
+	width: min(88vw, 360px);
+	min-width: min(88vw, 280px);
+	max-width: min(92vw, 400px);
+	padding: 4px;
+	box-sizing: border-box;
+}
+
+.ir-paragraph-workbench-meta-floating-menu .ir-paragraph-workbench__priority-panel,
+.ir-paragraph-workbench-meta-floating-menu .ir-paragraph-workbench__schedule-panel {
+	padding: 10px 12px;
+	box-sizing: border-box;
+}
+
+/* Calendar-aligned schedule menu (强化/正常/放缓/推迟) inside workbench floating panel */
+.ir-paragraph-workbench-meta-floating-menu.ir-calendar-scheduling-menu {
+	min-width: min(240px, calc(100vw - 24px));
+}
+
+.ir-paragraph-workbench-meta-floating-menu .ir-paragraph-workbench__schedule-panel .ir-calendar-scheduling-section {
+	padding: 0;
+}
+
+.ir-paragraph-workbench-meta-floating-menu .ir-paragraph-workbench__schedule-panel .ir-calendar-scheduling-divider {
+	margin: 8px 0;
+}
+
+.ir-paragraph-workbench-meta-floating-menu .ir-paragraph-workbench__priority-panel .ir-priority-slider {
 	width: 100%;
 }
 
-.ir-paragraph-workbench__priority-panel .priority-editor {
+.ir-paragraph-workbench-meta-floating-menu .ir-paragraph-workbench__priority-panel .priority-editor {
 	border: none;
 	background: transparent;
 	box-shadow: none;
@@ -606,44 +641,38 @@ body.styled-scrollbars .ir-paragraph-workbench__text-viewport::-webkit-scrollbar
 	margin-bottom: 10px;
 }
 
-.ir-paragraph-workbench__panel-status {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	margin-bottom: 12px;
-}
-
-.ir-paragraph-workbench__panel-status-label {
-	font-size: 11px;
-	color: var(--text-muted);
-}
-
-.ir-paragraph-workbench__panel-status strong {
-	font-size: 16px;
-	font-weight: 700;
-	color: var(--text-normal);
-}
-
 .ir-paragraph-workbench__panel-pills {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 8px;
 }
 
-.ir-paragraph-workbench button.ir-paragraph-workbench__panel-pill {
+/* Portal to body: keep flat toolbar resets without .ir-paragraph-workbench ancestor */
+.ir-paragraph-workbench button.ir-paragraph-workbench__panel-pill,
+.ir-paragraph-workbench-meta-floating-menu button.ir-paragraph-workbench__panel-pill {
+	appearance: none;
+	border: none;
+	box-shadow: none;
+	background: transparent;
 	width: auto;
 	height: auto;
 	min-height: 36px;
 	padding: 0 14px;
-	border-radius: 999px;
+	border-radius: var(--clickable-icon-radius, 999px);
 	color: var(--text-muted);
 	font-size: 13px;
 	font-weight: 600;
+	cursor: pointer;
 }
 
-.ir-paragraph-workbench button.ir-paragraph-workbench__panel-pill.is-active {
+.ir-paragraph-workbench button.ir-paragraph-workbench__panel-pill:hover,
+.ir-paragraph-workbench-meta-floating-menu button.ir-paragraph-workbench__panel-pill:hover,
+.ir-paragraph-workbench button.ir-paragraph-workbench__panel-pill.is-active,
+.ir-paragraph-workbench-meta-floating-menu button.ir-paragraph-workbench__panel-pill.is-active {
 	color: var(--text-normal);
 	background-color: var(--background-modifier-hover);
+	border: none;
+	box-shadow: none;
 }
 
 .ir-paragraph-workbench__editor-host {
@@ -721,6 +750,27 @@ body.styled-scrollbars .ir-paragraph-workbench__text-viewport::-webkit-scrollbar
 	scrollbar-color: var(--scrollbar-thumb-bg) transparent;
 }
 
+/*
+ * Force reading font + top padding in edit mode (beats Obsidian CM6 defaults).
+ * Extra top padding keeps the first line clear of the segment badge / clip edge.
+ */
+.ir-paragraph-workbench.weave-app .ir-paragraph-workbench__editor-host.is-active .cm-content {
+	font-size: var(--ir-paragraph-reading-font-size);
+	line-height: var(--ir-paragraph-reading-line-height);
+	padding-top: calc(
+		var(--ir-paragraph-editor-padding-block, var(--size-4-6, 24px)) +
+			var(--size-4-5, 20px)
+	);
+	padding-bottom: var(--ir-paragraph-editor-padding-block, var(--size-4-6, 24px));
+	padding-inline: var(--ir-paragraph-editor-padding-inline, var(--size-4-6, 24px));
+	box-sizing: content-box;
+}
+
+.ir-paragraph-workbench.weave-app .ir-paragraph-workbench__editor-host.is-active .cm-line {
+	font-size: inherit;
+	line-height: inherit;
+}
+
 body.styled-scrollbars .ir-paragraph-workbench__editor-host .cm-scroller::-webkit-scrollbar {
 	background-color: transparent;
 	width: var(--scrollbar-width);
@@ -748,20 +798,6 @@ body.styled-scrollbars .ir-paragraph-workbench__editor-host .cm-scroller::-webki
 
 body.styled-scrollbars .ir-paragraph-workbench__editor-host .cm-scroller::-webkit-scrollbar-corner {
 	background: transparent;
-}
-
-body.weave-ir-immersive-paragraph-mode .workspace-ribbon,
-body.weave-ir-immersive-paragraph-mode .workspace-tab-header-container,
-body.weave-ir-immersive-paragraph-mode .workspace-split.mod-left-split,
-body.weave-ir-immersive-paragraph-mode .workspace-split.mod-right-split,
-body.weave-ir-immersive-paragraph-mode .workspace-sidedock-vault-profile,
-body.weave-ir-immersive-paragraph-mode .status-bar,
-body.weave-ir-immersive-paragraph-mode .view-header {
-	display: none;
-}
-
-body.weave-ir-immersive-paragraph-mode .workspace .mod-root .workspace-leaf-content {
-	border: 0;
 }
 
 @media (max-width: 720px) {

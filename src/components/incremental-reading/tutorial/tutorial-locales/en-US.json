@@ -4,7 +4,7 @@
       "title": "What this plugin is",
       "paragraphs": [
         "Weave Incremental Reading turns “read later” into a sustainable queue: materials from Markdown, PDF, Canvas, web pages, and EPUB become schedulable reading points you can resume and jump back to.",
-        "It is a standalone incremental-reading controller. It can work with the Weave main plugin and Weave EPUB Reader, and also works on its own."
+        "It is a standalone incremental-reading controller. It can work with the Weave main plugin and Weave Reader, and also works on its own."
       ]
     },
     {
@@ -143,7 +143,7 @@
             "Vault links / block refs: [[Note]], [[Note#^blockId]]",
             "PDF++ selection or bookmark links (including links inside PDF callouts)",
             "Canvas nodes: [[board.canvas#^nodeId]]",
-            "EPUB location links (requires Weave EPUB Reader)"
+            "EPUB location links (requires Weave Reader)"
           ]
         }
       ]
@@ -204,7 +204,7 @@
           "heading": "PDF / EPUB (premium)",
           "items": [
             "Create bookmark-style reading points from outlines with resume info.",
-            "EPUB outline parsing depends on Weave EPUB Reader."
+            "EPUB outline parsing depends on Weave Reader."
           ]
         }
       ]
@@ -251,11 +251,11 @@
       ]
     },
     {
-      "title": "Weave EPUB Reader selection",
+      "title": "Weave Reader selection",
       "paragraphs": [
         "Add: use “Add to incremental reading” from a reader selection, or paste an EPUB location link. Highlights alone do not become reading points.",
         "Resume: open via the obsidian://weave-epub-reader protocol and locate by CFI / chapter.",
-        "Requires: Weave EPUB Reader."
+        "Requires: Weave Reader."
       ]
     },
     {
@@ -318,13 +318,13 @@
       "title": "What Weave is",
       "paragraphs": [
         "Weave is a set of Obsidian plugins organized around read → capture → schedule → review.",
-        "Weave EPUB Reader handles in-vault reading and excerpts; the Weave main plugin handles decks, quizzes, and card creation; Weave Incremental Reading (this plugin) handles the reading queue and calendar."
+        "Weave Reader handles in-vault reading and excerpts; the Weave main plugin handles decks, quizzes, and card creation; Weave Incremental Reading (this plugin) handles the reading queue and calendar."
       ],
       "listGroups": [
         {
           "heading": "Division of labor",
           "items": [
-            "Weave EPUB Reader: read books in Obsidian, manage highlights/excerpts, and link with notes, Canvas, and decks.",
+            "Weave Reader: read books in Obsidian, manage highlights/excerpts, and link with notes, Canvas, and decks.",
             "Weave main plugin: turn any source excerpt into traced memory cards, manage them in multiple views, and review with FSRS.",
             "Weave Incremental Reading: turn “read later” into a reading-point queue scheduled by topics and a month calendar."
           ]
@@ -367,7 +367,7 @@
       ]
     },
     {
-      "title": "Weave EPUB Reader",
+      "title": "Weave Reader",
       "paragraphs": [
         "Open EPUB and related formats inside your vault, excerpt while reading, and deep-link book locations to notes and incremental reading points."
       ],
@@ -388,7 +388,7 @@
         {
           "items": [
             "Queue only: install this plugin alone.",
-            "Also read/resume EPUB chapters: this plugin + Weave EPUB Reader.",
+            "Also read/resume EPUB chapters: this plugin + Weave Reader.",
             "Also create cards and review: this plugin + Weave main plugin.",
             "Full loop (read → capture → schedule → review): install all three."
           ]

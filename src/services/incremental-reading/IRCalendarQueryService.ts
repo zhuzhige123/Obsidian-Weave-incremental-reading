@@ -151,19 +151,59 @@ export class IRCalendarQueryService {
 		});
 	}
 
-	invalidate(_options?: {
+	/**
+	 * 失效月历查询缓存。
+	 * - 默认（无 dayIndex / 无 priorityDateKeys）：连日索引整表清掉（兼容旧行为）
+	 * - dayIndex:"keys" 或仅传 priorityDateKeys：只删受影响日切片
+	 * - dayIndex:"none"：只清查询内存/磁盘 query cache，不动 day index
+	 */
+	invalidate(options?: {
 		priorityDateKeys?: string[];
 		cacheKey?: string;
+		dayIndex?: "all" | "keys" | "none";
 	}): void {
 		this.queryCache.clear();
 		this.inflightQueries.clear();
 		void this.clearDiskCacheStore();
-		void getSharedIRCalendarDayIndexService(this.app).invalidateAllScopes().catch((error) => {
-			logger.debug(
-				"[IRCalendarQueryService] Failed to invalidate all day index scopes:",
-				error,
-			);
-		});
+
+		const priorityDateKeys = Array.from(
+			new Set(
+				(options?.priorityDateKeys || [])
+					.map((key) => String(key || "").trim())
+					.filter(Boolean),
+			),
+		);
+		const dayIndexMode =
+			options?.dayIndex ??
+			(priorityDateKeys.length > 0 ? "keys" : "all");
+
+		if (dayIndexMode === "none") {
+			return;
+		}
+
+		if (dayIndexMode === "keys" && priorityDateKeys.length > 0) {
+			const cacheKey =
+				String(options?.cacheKey || "").trim() ||
+				this.buildQueryCacheKeyForDeckIds([]);
+			void getSharedIRCalendarDayIndexService(this.app)
+				.invalidateDateKeys(cacheKey, priorityDateKeys)
+				.catch((error) => {
+					logger.debug(
+						"[IRCalendarQueryService] Failed to invalidate day index keys:",
+						error,
+					);
+				});
+			return;
+		}
+
+		void getSharedIRCalendarDayIndexService(this.app)
+			.invalidateAllScopes()
+			.catch((error) => {
+				logger.debug(
+					"[IRCalendarQueryService] Failed to invalidate all day index scopes:",
+					error,
+				);
+			});
 	}
 
 	private async clearDiskCacheStore(): Promise<void> {
@@ -374,6 +414,8 @@ export class IRCalendarQueryService {
 			settingsFingerprint,
 			scheduleFingerprint,
 			dateKeys: priorityDateKeys,
+			// 首屏允许指纹过期：先出旧壳，后台 reconcile 纠偏。
+			allowStaleScheduleFingerprint: true,
 		});
 		if (!shell) {
 			return null;

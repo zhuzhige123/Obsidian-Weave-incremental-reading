@@ -29,7 +29,7 @@ function normalizeSegmentIndex(index: number, total: number): number {
 	return Math.max(0, Math.min(index, total - 1));
 }
 
-async function loadMarkdownSegments(
+export async function loadMarkdownSegments(
 	app: App,
 	filePath: string,
 ): Promise<ParagraphWorkbenchSegment[]> {
@@ -62,7 +62,7 @@ async function loadMarkdownSegments(
 	});
 }
 
-async function loadCanvasSegments(
+export async function loadCanvasSegments(
 	app: App,
 	filePath: string,
 	canvasNodeId?: string,

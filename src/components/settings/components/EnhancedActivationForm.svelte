@@ -21,6 +21,7 @@
   import {
     clearPluginLocalLicenses,
     getPluginEffectiveLicenseState,
+    getPluginInheritedLicenses,
     getPluginLicensedProduct,
     getPluginLocalLicenses,
     syncPluginLicenseSettings,
@@ -38,6 +39,13 @@
     resolveLicenseDevicePoolKind,
     resolveLicenseDeviceStats,
   } from '../../../utils/license-device-stats';
+  import { isCloudLicenseNetworkError } from '../../../utils/license-cloud-network';
+  import type { SponsorDisplayPreference } from '../../../types/license';
+  import {
+    SPONSOR_NICKNAME_MAX_LENGTH,
+    isValidSponsorNickname,
+    normalizeSponsorNickname,
+  } from '../../../utils/sponsor-nickname';
 
   // ==================== Props ====================
   
@@ -49,6 +57,8 @@
     standalone?: boolean; // 是否独立显示（显示容器装饰），默认true
     showHeader?: boolean;
     displayState?: EffectiveLicenseState | null;
+    /** settings = 设置页完整表单；gate = 高级功能闸门 */
+    presentation?: "settings" | "gate";
   }
 
   let { 
@@ -58,19 +68,26 @@
     onActivationError,
     standalone = true,
     showHeader = true,
-    displayState = null
+    displayState = null,
+    presentation = "settings",
   }: Props = $props();
+  let isGate = $derived(presentation === "gate");
 
   // ==================== State Management ====================
   
   let activationCode = $state('');
   let email = $state('');
   let emailConfirm = $state('');
+  let sponsorNickname = $state('');
+  let sponsorNicknameLocked = $state(false);
+  let sponsorDisplayMode = $state<SponsorDisplayPreference>('named');
   let isActivating = $state(false);
   let validationState = $state<'idle' | 'validating' | 'valid' | 'invalid'>('idle');
   let emailValidationState = $state<'idle' | 'valid' | 'invalid'>('idle');
   let activationError = $state<string | null>(null);
   let activationSuccess = $state(false);
+  let showOfflineActivateOption = $state(false);
+  let offlineActivated = $state(false);
   let showHelp = $state(false);
   let remainingAttempts = $state<number | null>(null);
   let showActivationCodeFull = $state(false);
@@ -94,7 +111,24 @@
 
   let isEmailMatching = $derived(email && emailConfirm && email.toLowerCase().trim() === emailConfirm.toLowerCase().trim());
 
-  let canActivate = $derived(isValidLength && isValidFormat && isEmailValid && isEmailMatching && !isActivating);
+  let isSponsorChoiceValid = $derived.by(() => {
+    if (sponsorNicknameLocked) {
+      return true;
+    }
+    if (sponsorDisplayMode === 'anonymous') {
+      return true;
+    }
+    return isValidSponsorNickname(sponsorNickname);
+  });
+
+  let canActivate = $derived(
+    isValidLength &&
+      isValidFormat &&
+      isEmailValid &&
+      (isGate || isEmailMatching) &&
+      isSponsorChoiceValid &&
+      !isActivating
+  );
 
   let characterCount = $derived(cleanedCode.length);
 
@@ -111,16 +145,56 @@
   let devicePoolKind = $derived(resolveLicenseDevicePoolKind(currentLicenseInfo));
   let isLicenseActive = $derived(effectiveLicenseState.isPremiumActive);
 
+  /** 未激活时从本地草稿预填，避免云端失败后用户重新翻找激活码 */
+  let hasAppliedCredentialDraft = $state(false);
+
+  function findStoredCredentialDraft(): { activationCode: string; email: string } | null {
+    const licenses = getPluginLocalLicenses(plugin);
+    const draft =
+      licenses.find((license) => license.activationCode?.trim() && !license.isActivated) ||
+      licenses.find((license) => license.activationCode?.trim()) ||
+      plugin?.settings?.license ||
+      null;
+    const code = draft?.activationCode?.trim() || '';
+    if (!code) {
+      return null;
+    }
+    return {
+      activationCode: code,
+      email: String(draft?.boundEmail || '').trim(),
+    };
+  }
+
+  function applyStoredCredentialDraft(): void {
+    if (isLicenseActive || hasAppliedCredentialDraft || activationCode.trim() || email.trim()) {
+      return;
+    }
+    const draft = findStoredCredentialDraft();
+    if (!draft) {
+      return;
+    }
+    activationCode = draft.activationCode;
+    if (draft.email) {
+      email = draft.email;
+      emailConfirm = draft.email;
+      emailValidationState = 'valid';
+    }
+    hasAppliedCredentialDraft = true;
+    validateInput();
+  }
+
   // ==================== Event Handlers ====================
   
   function handleInput(event: Event) {
     const target = event.target as HTMLTextAreaElement;
     activationCode = target.value;
+    hasAppliedCredentialDraft = true;
     
     // 清除之前的错误状态
     if (activationError) {
       activationError = null;
     }
+    showOfflineActivateOption = false;
     
     // 实时验证
     if (ACTIVATION_CODE_UI.FEEDBACK.SHOW_REAL_TIME) {
@@ -155,9 +229,110 @@
   }
 
   // ==================== Activation Logic ====================
+
+  async function persistActivatedLicense(licenseInfo: NonNullable<Awaited<ReturnType<typeof licenseManager.activateLicense>>['licenseInfo']>) {
+    upsertPluginLocalLicense(plugin, licenseInfo);
+    syncPluginLicenseSettings(plugin);
+
+    activationSuccess = true;
+    activationCode = '';
+    email = '';
+    emailConfirm = '';
+    validationState = 'idle';
+    emailValidationState = 'idle';
+    activationError = null;
+    showOfflineActivateOption = false;
+
+    // Gate thanks screen first, then flip premium — avoids parent subscribers
+    // tearing down the modal before panel can switch to 「感谢支持」.
+    if (onActivationSuccess) {
+      onActivationSuccess(licenseInfo);
+    }
+
+    PremiumFeatureGuard.getInstance().applyResolvedLicenses({
+      product: getPluginLicensedProduct(plugin),
+      localLicenses: getPluginLocalLicenses(plugin),
+      inheritedLicenses: getPluginInheritedLicenses(plugin),
+    });
+    let callbackAlreadyUsedForSave = false;
+    if (typeof plugin?.saveSettings === 'function') {
+      await plugin.saveSettings();
+    } else {
+      await onSave();
+      callbackAlreadyUsedForSave = true;
+    }
+    if (!callbackAlreadyUsedForSave) {
+      await onSave();
+    }
+    emitWeaveLicenseChanged(plugin.app);
+  }
+
+  function isBrowserOffline(): boolean {
+    return typeof navigator !== "undefined" && navigator.onLine === false;
+  }
+
+  function findExistingSponsorNicknameForCode(code: string): string {
+    const normalizedCode = code.trim();
+    if (!normalizedCode) {
+      return '';
+    }
+    const match = getPluginLocalLicenses(plugin).find(
+      (license) => license.activationCode?.trim() === normalizedCode
+    );
+    return normalizeSponsorNickname(match?.sponsorNickname);
+  }
+
+  function handleSponsorNicknameInput(event: Event): void {
+    if (sponsorNicknameLocked || sponsorDisplayMode !== 'named') {
+      return;
+    }
+    const target = event.target as HTMLInputElement;
+    sponsorNickname = normalizeSponsorNickname(target.value);
+    showOfflineActivateOption = false;
+  }
+
+  function setSponsorDisplayMode(mode: SponsorDisplayPreference): void {
+    if (sponsorNicknameLocked || isActivating) {
+      return;
+    }
+    sponsorDisplayMode = mode;
+    showOfflineActivateOption = false;
+  }
+
+  function resolveActivationSponsorOptions(existingSponsorNickname?: string): {
+    sponsorNickname?: string;
+    existingSponsorNickname?: string;
+    sponsorDisplayPreference?: SponsorDisplayPreference;
+  } {
+    if (existingSponsorNickname) {
+      return {
+        sponsorNickname: existingSponsorNickname,
+        existingSponsorNickname,
+        sponsorDisplayPreference: 'named',
+      };
+    }
+    if (sponsorDisplayMode === 'anonymous') {
+      return { sponsorDisplayPreference: 'anonymous' };
+    }
+    const nickname = normalizeSponsorNickname(sponsorNickname);
+    return {
+      sponsorNickname: nickname || undefined,
+      sponsorDisplayPreference: nickname ? 'named' : undefined,
+    };
+  }
   
   async function handleActivation() {
+    if (isGate) {
+      emailConfirm = email;
+    }
     if (!canActivate) return;
+
+    // 闸门：已断网时直接走离线激活，避免先失败再二次点击
+    if (isGate && isBrowserOffline()) {
+      showOfflineActivateOption = true;
+      await handleOfflineActivation();
+      return;
+    }
 
     // 检查激活尝试限制
     const attemptCheck = await ActivationAttemptLimiter.canAttemptActivation();
@@ -170,6 +345,8 @@
     isActivating = true;
     activationError = null;
     activationSuccess = false;
+    offlineActivated = false;
+    showOfflineActivateOption = false;
 
     try {
       const previousLocal = getPluginLocalLicenses(plugin).find(
@@ -177,45 +354,24 @@
           license.activationCode?.trim() === cleanedCode &&
           Boolean(license.deviceFingerprint?.trim())
       );
+      const existingSponsorNickname =
+        normalizeSponsorNickname(previousLocal?.sponsorNickname) ||
+        findExistingSponsorNicknameForCode(cleanedCode);
       const result = await licenseManager.activateLicense(cleanedCode, email, {
         targetProduct: getPluginLicensedProduct(plugin),
         previousDeviceFingerprint: previousLocal?.deviceFingerprint,
+        ...resolveActivationSponsorOptions(existingSponsorNickname || undefined),
       });
 
-      // 记录激活尝试
-      await ActivationAttemptLimiter.recordAttempt(result.success);
+      // 网络失败不计入防刷，避免断网环境被锁死而无法走离线激活
+      if (result.success) {
+        await ActivationAttemptLimiter.recordAttempt(true);
+      } else if (!result.is_network_error) {
+        await ActivationAttemptLimiter.recordAttempt(false);
+      }
 
       if (result.success && result.licenseInfo) {
-        upsertPluginLocalLicense(plugin, result.licenseInfo);
-        syncPluginLicenseSettings(plugin);
-        await PremiumFeatureGuard.getInstance().updateLicenseState({
-          product: getPluginLicensedProduct(plugin),
-          localLicenses: getPluginEffectiveLicenseState(plugin).localLicenses,
-        });
-        let callbackAlreadyUsedForSave = false;
-        if (typeof plugin?.saveSettings === 'function') {
-          await plugin.saveSettings();
-        } else {
-          await onSave();
-          callbackAlreadyUsedForSave = true;
-        }
-        if (!callbackAlreadyUsedForSave) {
-          await onSave();
-        }
-        emitWeaveLicenseChanged(plugin.app);
-        
-        // 显示成功状态
-        activationSuccess = true;
-        activationCode = '';
-        email = '';
-        emailConfirm = '';
-        validationState = 'idle';
-        emailValidationState = 'idle';
-        
-        // 调用成功回调
-        if (onActivationSuccess) {
-          onActivationSuccess(result.licenseInfo);
-        }
+        await persistActivatedLicense(result.licenseInfo);
 
         if (result.cloudInfo?.mergedPreviousDevice) {
           showNotification(t('about.license.activation.deviceMerged'), 'info');
@@ -223,12 +379,12 @@
           showNotification(t('about.license.activation.deviceReplaced'), 'info');
         }
         
-        // 显示成功消息
         showSuccessNotification();
       } else {
-        // 激活失败
+        // 激活失败 — keep code/email so the user can retry after network blips
         activationError = result.error || t('about.license.activation.activationFailed');
         validationState = 'invalid';
+        showOfflineActivateOption = Boolean(result.is_network_error);
         
         // 调用错误回调
         if (onActivationError) {
@@ -239,11 +395,63 @@
         await updateRemainingAttempts();
       }
     } catch (error) {
-      // 未预期的错误
+      // 未预期的错误 — never clear local license store on activate failure
+      const networkError = isCloudLicenseNetworkError(error);
       activationError = error instanceof Error ? error.message : t('about.license.activation.unknownError');
       validationState = 'invalid';
+      showOfflineActivateOption = networkError;
       
-      // 记录失败
+      // 网络失败不计入防刷
+      if (!networkError) {
+        await ActivationAttemptLimiter.recordAttempt(false);
+      }
+    } finally {
+      isActivating = false;
+    }
+  }
+
+  async function handleOfflineActivation() {
+    if (isGate) {
+      emailConfirm = email;
+    }
+    if (!canActivate || !showOfflineActivateOption) return;
+
+    const attemptCheck = await ActivationAttemptLimiter.canAttemptActivation();
+    if (!attemptCheck.canAttempt) {
+      activationError = attemptCheck.error || t('about.license.activation.tooManyAttempts');
+      validationState = 'invalid';
+      return;
+    }
+
+    isActivating = true;
+    activationError = null;
+    activationSuccess = false;
+    offlineActivated = false;
+
+    try {
+      const existingSponsorNickname = findExistingSponsorNicknameForCode(cleanedCode);
+      const result = await licenseManager.activateLicenseOffline(cleanedCode, email, {
+        targetProduct: getPluginLicensedProduct(plugin),
+        ...resolveActivationSponsorOptions(existingSponsorNickname || undefined),
+      });
+
+      await ActivationAttemptLimiter.recordAttempt(result.success);
+
+      if (result.success && result.licenseInfo) {
+        offlineActivated = true;
+        await persistActivatedLicense(result.licenseInfo);
+        showSuccessNotification();
+      } else {
+        activationError = result.error || t('about.license.activation.activationFailed');
+        validationState = 'invalid';
+        if (onActivationError) {
+          onActivationError(result.error);
+        }
+        await updateRemainingAttempts();
+      }
+    } catch (error) {
+      activationError = error instanceof Error ? error.message : t('about.license.activation.unknownError');
+      validationState = 'invalid';
       await ActivationAttemptLimiter.recordAttempt(false);
     } finally {
       isActivating = false;
@@ -265,9 +473,14 @@
     activationCode = '';
     email = '';
     emailConfirm = '';
+    if (!sponsorNicknameLocked) {
+      sponsorNickname = '';
+      sponsorDisplayMode = 'named';
+    }
     validationState = 'idle';
     emailValidationState = 'idle';
     activationError = null;
+    showOfflineActivateOption = false;
   }
 
   function validateEmail() {
@@ -276,6 +489,11 @@
       return;
     }
     emailValidationState = isEmailValid ? 'valid' : 'invalid';
+    showOfflineActivateOption = false;
+  }
+
+  function handleEmailConfirmInput() {
+    showOfflineActivateOption = false;
   }
 
   async function updateRemainingAttempts() {
@@ -361,16 +579,24 @@
 
   // ==================== Lifecycle ====================
   
-  // 组件挂载时更新尝试次数
+  // 组件挂载时更新尝试次数；未激活时预填保留的激活码/邮箱
   $effect(() => {
     updateRemainingAttempts();
+  });
+
+  $effect(() => {
+    if (isLicenseActive) {
+      hasAppliedCredentialDraft = false;
+      return;
+    }
+    applyStoredCredentialDraft();
   });
 </script>
 
 <!-- 激活表单容器 -->
-<div class="enhanced-activation-form" class:standalone>
+<div class="enhanced-activation-form" class:standalone class:enhanced-activation-form--gate={isGate}>
   <!-- 表单标题 -->
-  {#if showHeader}
+  {#if showHeader && !isGate}
     <div class="form-header">
       <h3 class="form-title">
         {t('about.license.activation.formTitle')}
@@ -396,6 +622,12 @@
           {#if currentLicenseInfo.boundEmail}
             <p class="success-details">
               {t('about.license.activation.boundEmail')}{currentLicenseInfo.boundEmail}
+            </p>
+          {/if}
+          {#if currentLicenseInfo.sponsorNickname}
+            <p class="success-details">
+              {t('about.license.activation.sponsorNickname')}: {currentLicenseInfo.sponsorNickname}
+              <span class="sponsor-nickname-public-tag">{t('about.license.activation.sponsorNicknamePublicTag')}</span>
             </p>
           {/if}
           {#if deviceStats}
@@ -454,6 +686,151 @@
           </div>
         {/if}
       </div>
+    </div>
+  {:else if isGate}
+    <div class="weave-ir-license-gate__form">
+      <div class="weave-ir-license-gate__field">
+        <label class="weave-ir-license-gate__label" for="ir-license-gate-code"
+          >{t('about.license.activation.codeLabel')}</label
+        >
+        <div
+          class="weave-ir-license-gate__control"
+          class:is-valid={validationState === 'valid'}
+          class:is-invalid={validationState === 'invalid'}
+        >
+          <input
+            id="ir-license-gate-code"
+            class="weave-ir-license-gate__input"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            maxlength={ACTIVATION_CODE_UI.INPUT.MAX_LENGTH_ATTR}
+            placeholder={t('ir.premium.activationPrompt.gate.codePlaceholder')}
+            bind:value={activationCode}
+            oninput={handleInput}
+            onpaste={handlePaste}
+            disabled={isActivating}
+          />
+        </div>
+      </div>
+
+      <div class="weave-ir-license-gate__field">
+        <label class="weave-ir-license-gate__label" for="ir-license-gate-email"
+          >{t('ir.premium.activationPrompt.gate.emailLabel')}</label
+        >
+        <div
+          class="weave-ir-license-gate__control"
+          class:is-valid={emailValidationState === 'valid'}
+          class:is-invalid={emailValidationState === 'invalid'}
+        >
+          <input
+            id="ir-license-gate-email"
+            class="weave-ir-license-gate__input"
+            type="email"
+            autocomplete="email"
+            placeholder={t('ir.premium.activationPrompt.gate.emailPlaceholder')}
+            bind:value={email}
+            oninput={validateEmail}
+            disabled={isActivating}
+          />
+        </div>
+      </div>
+
+      <div class="weave-ir-license-gate__field weave-ir-license-gate__field--sponsor">
+        <div class="weave-ir-license-gate__sponsor-head">
+          <span class="weave-ir-license-gate__label"
+            >{t('ir.premium.activationPrompt.gate.sponsorNicknameLabel')}</span
+          >
+          <div
+            class="weave-ir-license-gate__sponsor-toggle"
+            role="group"
+            aria-label={t('ir.premium.activationPrompt.gate.sponsorNicknameLabel')}
+          >
+            <button
+              type="button"
+              class="weave-ir-license-gate__sponsor-toggle-btn"
+              class:is-active={sponsorDisplayMode === 'named'}
+              disabled={isActivating || sponsorNicknameLocked}
+              aria-pressed={sponsorDisplayMode === 'named'}
+              onclick={() => setSponsorDisplayMode('named')}
+            >
+              {t('ir.premium.activationPrompt.gate.sponsorModeNamed')}
+            </button>
+            <button
+              type="button"
+              class="weave-ir-license-gate__sponsor-toggle-btn"
+              class:is-active={sponsorDisplayMode === 'anonymous'}
+              disabled={isActivating || sponsorNicknameLocked}
+              aria-pressed={sponsorDisplayMode === 'anonymous'}
+              onclick={() => setSponsorDisplayMode('anonymous')}
+            >
+              {t('ir.premium.activationPrompt.gate.sponsorModeAnonymous')}
+            </button>
+          </div>
+        </div>
+
+        {#if sponsorDisplayMode === 'named'}
+          <div class="weave-ir-license-gate__control">
+            <input
+              id="ir-license-gate-sponsor-nickname"
+              class="weave-ir-license-gate__input"
+              type="text"
+              autocomplete="nickname"
+              maxlength={SPONSOR_NICKNAME_MAX_LENGTH}
+              placeholder={t('ir.premium.activationPrompt.gate.sponsorNicknamePlaceholder')}
+              value={sponsorNickname}
+              oninput={handleSponsorNicknameInput}
+              disabled={isActivating || sponsorNicknameLocked}
+              readonly={sponsorNicknameLocked}
+            />
+          </div>
+          <p class="weave-ir-license-gate__field-hint">
+            {sponsorNicknameLocked
+              ? t('ir.premium.activationPrompt.gate.sponsorNicknameLockedHint')
+              : t('ir.premium.activationPrompt.gate.sponsorNicknameHint')}
+          </p>
+        {:else}
+          <p class="weave-ir-license-gate__anonymous-note">
+            {t('ir.premium.activationPrompt.gate.sponsorAnonymousNote')}
+          </p>
+        {/if}
+      </div>
+
+      <div class="weave-ir-license-gate__actions">
+        <button
+          type="button"
+          class="weave-ir-license-gate__btn weave-ir-license-gate__btn--primary"
+          class:is-loading={isActivating}
+          disabled={!canActivate}
+          onclick={handleActivation}
+        >
+          {#if isActivating}
+            <span class="weave-ir-license-gate__spinner" aria-hidden="true"></span>
+            {t('about.license.activation.activating')}
+          {:else}
+            {t('ir.premium.activationPrompt.gate.activateNow')}
+          {/if}
+        </button>
+      </div>
+
+      {#if activationError}
+        <div class="weave-ir-license-gate__alert" role="alert">
+          <p class="weave-ir-license-gate__alert-text">{activationError}</p>
+          {#if showOfflineActivateOption}
+            <button
+              type="button"
+              class="weave-ir-license-gate__btn weave-ir-license-gate__btn--primary weave-ir-license-gate__btn--offline"
+              disabled={!canActivate || isActivating}
+              onclick={handleOfflineActivation}
+            >
+              {t('ir.premium.activationPrompt.gate.offlineActivate')}
+            </button>
+            <p class="weave-ir-license-gate__alert-hint">
+              {t('ir.premium.activationPrompt.gate.offlineActivateHint')}
+            </p>
+          {/if}
+        </div>
+      {/if}
     </div>
   {:else}
     <!-- 激活表单 -->
@@ -573,6 +950,7 @@
           class:invalid={emailConfirm && !isEmailMatching}
           placeholder={t('about.license.activation.confirmEmailPlaceholder')}
           bind:value={emailConfirm}
+          oninput={handleEmailConfirmInput}
           disabled={isActivating}
           autocomplete="email"
         />
@@ -584,6 +962,67 @@
             {:else}
               <span class="hint-invalid">{t('about.license.activation.emailMismatch')}</span>
             {/if}
+          </p>
+        {/if}
+      </div>
+
+      <!-- 赞助署名 -->
+      <div class="input-section sponsor-profile-section">
+        <div class="sponsor-profile-head">
+          <label class="input-label" for="ir-settings-sponsor-nickname">
+            {t('about.license.activation.sponsorNickname')}
+          </label>
+          <div
+            class="sponsor-profile-toggle"
+            role="group"
+            aria-label={t('about.license.activation.sponsorNickname')}
+          >
+            <button
+              type="button"
+              class="sponsor-profile-toggle-btn"
+              class:is-active={sponsorDisplayMode === 'named'}
+              disabled={isActivating || sponsorNicknameLocked}
+              aria-pressed={sponsorDisplayMode === 'named'}
+              onclick={() => setSponsorDisplayMode('named')}
+            >
+              {t('ir.premium.activationPrompt.gate.sponsorModeNamed')}
+            </button>
+            <button
+              type="button"
+              class="sponsor-profile-toggle-btn"
+              class:is-active={sponsorDisplayMode === 'anonymous'}
+              disabled={isActivating || sponsorNicknameLocked}
+              aria-pressed={sponsorDisplayMode === 'anonymous'}
+              onclick={() => setSponsorDisplayMode('anonymous')}
+            >
+              {t('ir.premium.activationPrompt.gate.sponsorModeAnonymous')}
+            </button>
+          </div>
+        </div>
+
+        {#if sponsorDisplayMode === 'named'}
+          <input
+            id="ir-settings-sponsor-nickname"
+            type="text"
+            class="email-input"
+            autocomplete="nickname"
+            maxlength={SPONSOR_NICKNAME_MAX_LENGTH}
+            placeholder={t('about.license.activation.sponsorNicknamePlaceholder')}
+            value={sponsorNickname}
+            oninput={handleSponsorNicknameInput}
+            disabled={isActivating || sponsorNicknameLocked}
+            readonly={sponsorNicknameLocked}
+          />
+          <p class="email-hint">
+            <span class="hint-valid">
+              {sponsorNicknameLocked
+                ? t('about.license.activation.sponsorNicknameLockedHint')
+                : t('about.license.activation.sponsorNicknameHint')}
+            </span>
+          </p>
+        {:else}
+          <p class="email-hint">
+            <span class="hint-valid">{t('ir.premium.activationPrompt.gate.sponsorAnonymousNote')}</span>
           </p>
         {/if}
       </div>
@@ -616,7 +1055,7 @@
   {/if}
 
   <!-- 帮助信息区域 -->
-  {#if showHelp}
+  {#if showHelp && !isGate}
     <div class="help-section">
       <div class="help-content">
         <h4>{t('about.license.activation.helpFormatTitle')}</h4>
@@ -647,13 +1086,23 @@
     </div>
   {/if}
 
-  <!-- 错误信息显示 -->
-  {#if activationError}
+  <!-- 错误信息显示（闸门自有 alert，避免设置页样式串入） -->
+  {#if activationError && !isGate}
     <div class="error-section">
       <div class="error-header">
         <span class="error-title">{t('about.license.activation.errorTitle')}</span>
       </div>
       <div class="error-message">{activationError}</div>
+      {#if showOfflineActivateOption}
+        <button
+          class="offline-activate-button"
+          type="button"
+          disabled={!canActivate || isActivating}
+          onclick={handleOfflineActivation}
+        >
+          {t('about.license.activation.offlineActivate')}
+        </button>
+      {/if}
       {#if remainingAttempts !== null && remainingAttempts > 0}
         <div class="remaining-attempts">
           {t('about.license.activation.remainingAttempts', { count: remainingAttempts })}
@@ -662,13 +1111,17 @@
     </div>
   {/if}
 
-  <!-- 成功信息显示 -->
-  {#if activationSuccess}
+  <!-- 成功信息显示（闸门改走感谢页，不在此重复） -->
+  {#if activationSuccess && !isGate}
     <div class="success-section">
       <div class="success-header">
         <span class="success-title">{t('about.license.activation.successTitle')}</span>
       </div>
-      <div class="success-message">{t('about.license.activation.successMsg')}</div>
+      <div class="success-message">
+        {offlineActivated
+          ? t('about.license.activation.offlineSuccessMsg')
+          : t('about.license.activation.successMsg')}
+      </div>
     </div>
   {/if}
 </div>
@@ -1040,6 +1493,77 @@
     to { transform: rotate(360deg); }
   }
 
+  .sponsor-profile-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+
+  .sponsor-profile-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .sponsor-profile-head .input-label {
+    flex: 0 1 auto;
+    white-space: nowrap;
+  }
+
+  .sponsor-profile-toggle {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 999px;
+    border: 1px solid var(--background-modifier-border);
+    background: transparent;
+    flex: 0 0 auto;
+  }
+
+  :global(.sponsor-profile-toggle-btn),
+  :global(button.sponsor-profile-toggle-btn) {
+    appearance: none;
+    -webkit-appearance: none;
+    margin: 0;
+    padding: 4px 10px;
+    min-height: 0;
+    height: auto;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-faint);
+    font: inherit;
+    font-size: var(--font-ui-smaller);
+    font-weight: 500;
+    line-height: 1.2;
+    cursor: pointer;
+  }
+
+  .sponsor-profile-toggle-btn.is-active {
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
+  }
+
+  .sponsor-profile-toggle-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .sponsor-nickname-public-tag {
+    display: inline-block;
+    margin-left: 0.35rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: var(--radius-s);
+    border: 1px solid var(--background-modifier-border);
+    font-size: var(--font-ui-smaller);
+    color: var(--text-muted);
+    vertical-align: middle;
+  }
+
   /* 帮助区域 */
   .help-section {
     margin-top: 1.5rem;
@@ -1120,6 +1644,29 @@
     color: var(--color-orange);
     font-weight: 500;
     font-size: var(--font-ui-small);
+  }
+
+  .offline-activate-button {
+    display: inline-flex;
+    align-items: center;
+    margin-top: 0.75rem;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text-accent);
+    cursor: pointer;
+    font-size: var(--font-ui-small);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+
+  .offline-activate-button:hover:not(:disabled) {
+    color: var(--text-accent-hover, var(--text-accent));
+  }
+
+  .offline-activate-button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
   }
 
   /* 成功区域 */

@@ -22,6 +22,7 @@ export interface IncrementalReadingSettingsHost {
 		options?: { syncFolderSubscription?: boolean },
 	): Promise<IncrementalReadingSettings>;
 	saveSettings(): Promise<void>;
+	openDataManagementModal?: () => void | Promise<void>;
 	syncIncrementalReadingFolderSubscriptionFromSettings?: (options?: {
 		trigger?: "startup" | "settings" | "file-change" | "manual";
 		filePaths?: string[];

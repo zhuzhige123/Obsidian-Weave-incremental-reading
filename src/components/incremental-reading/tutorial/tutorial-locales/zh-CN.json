@@ -4,7 +4,7 @@
       "title": "插件是什么",
       "paragraphs": [
         "Weave Incremental Reading 把「以后再看」变成可持续推进的阅读队列：把散落在 Markdown、PDF、Canvas、网页、EPUB 等处的材料，整理成可排期、可续读、可回跳的阅读点。",
-        "本插件是独立的增量阅读主控；可与 Weave 主插件、Weave EPUB Reader 协同，不依赖主插件也能单独使用。"
+        "本插件是独立的增量阅读主控；可与 Weave 主插件、Weave Reader 协同，不依赖主插件也能单独使用。"
       ]
     },
     {
@@ -143,7 +143,7 @@
             "Vault 链接 / 块引用：[[笔记]]、[[笔记#^块ID]]",
             "PDF++ 选区或书签链接（callout 内的 PDF 链接亦可）",
             "Canvas 节点：[[画布.canvas#^nodeId]]",
-            "EPUB 定位链接（需安装并启用 Weave EPUB Reader）"
+            "EPUB 定位链接（需安装并启用 Weave Reader）"
           ]
         }
       ]
@@ -204,7 +204,7 @@
           "heading": "PDF / EPUB（高级功能）",
           "items": [
             "按目录生成书签式阅读点，保留章节续读信息。",
-            "EPUB 目录解析依赖 Weave EPUB Reader 提供的能力。"
+            "EPUB 目录解析依赖 Weave Reader 提供的能力。"
           ]
         }
       ]
@@ -251,11 +251,11 @@
       ]
     },
     {
-      "title": "Weave EPUB Reader 选中文本",
+      "title": "Weave Reader 选中文本",
       "paragraphs": [
         "加入：在阅读器中选中文本后走「添加到增量阅读」/ 粘贴 EPUB 定位链接；高亮本身不会自动变成阅读点。",
         "回跳：通过 obsidian://weave-epub-reader 协议打开书籍并定位到 CFI / 章节。",
-        "依赖：Weave EPUB Reader。"
+        "依赖：Weave Reader。"
       ]
     },
     {
@@ -318,13 +318,13 @@
       "title": "Weave 是什么",
       "paragraphs": [
         "Weave 是一组面向 Obsidian 的知识工作流插件，围绕「读 → 记 → 排 → 复习」组织长期学习。",
-        "Weave EPUB Reader 负责在库内读书与摘录；Weave 主插件负责记忆牌组、题库与智能制卡；Weave Incremental Reading（本插件）负责增量阅读队列与日历排期。"
+        "Weave Reader 负责在库内读书与摘录；Weave 主插件负责记忆牌组、题库与智能制卡；Weave Incremental Reading（本插件）负责增量阅读队列与日历排期。"
       ],
       "listGroups": [
         {
           "heading": "三者分工",
           "items": [
-            "Weave EPUB Reader：在 Obsidian 内阅读书籍，管理摘录与高亮，并与笔记、Canvas、牌组联动。",
+            "Weave Reader：在 Obsidian 内阅读书籍，管理摘录与高亮，并与笔记、Canvas、牌组联动。",
             "Weave 主插件：从任意来源段落生成带溯源链接的记忆卡片，并以多视图管理与 FSRS 复习。",
             "Weave Incremental Reading：把「以后再看」整理成阅读点队列，用专题与月历调度推进节奏。"
           ]
@@ -367,7 +367,7 @@
       ]
     },
     {
-      "title": "Weave EPUB Reader",
+      "title": "Weave Reader",
       "paragraphs": [
         "在 Vault 内打开 EPUB 等书籍，边读边摘录；通过深链接把书中位置与笔记、增量阅读点连在一起。"
       ],
@@ -388,7 +388,7 @@
         {
           "items": [
             "只做增量阅读队列：只装本插件即可。",
-            "还要读 EPUB 并回跳章节：本插件 + Weave EPUB Reader。",
+            "还要读 EPUB 并回跳章节：本插件 + Weave Reader。",
             "还要制卡与复习：本插件 + Weave 主插件。",
             "完整闭环（读 → 记 → 排 → 复习）：三款都装。"
           ]

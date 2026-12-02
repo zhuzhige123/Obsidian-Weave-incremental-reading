@@ -1,13 +1,34 @@
 <script lang="ts">
   import ObsidianIcon from '../../ui/ObsidianIcon.svelte';
+  import {
+    IR_CALENDAR_TIMER_TICK_MS,
+    formatTimerDuration,
+  } from '../ir-calendar-timer-utils';
 
   interface Props {
     timerLabel: string;
-    timerDurationLabel: string;
+    startedAtMs: number;
+    baseSeconds: number;
     onPause: () => void;
   }
 
-  let { timerLabel, timerDurationLabel, onPause }: Props = $props();
+  let { timerLabel, startedAtMs, baseSeconds, onPause }: Props = $props();
+
+  let nowMs = $state(Date.now());
+
+  $effect(() => {
+    nowMs = Date.now();
+    const intervalId = window.setInterval(() => {
+      nowMs = Date.now();
+    }, IR_CALENDAR_TIMER_TICK_MS);
+    return () => window.clearInterval(intervalId);
+  });
+
+  const timerDurationLabel = $derived(
+    formatTimerDuration(
+      baseSeconds + Math.max(0, Math.floor((nowMs - startedAtMs) / 1000)),
+    ),
+  );
 </script>
 
 <div class="footer-timer-bar">

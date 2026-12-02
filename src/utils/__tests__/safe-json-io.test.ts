@@ -35,4 +35,17 @@ describe("safeWriteJson", () => {
 		const writeCalls = adapter.write.mock.calls.map((call) => call[0] as string);
 		expect(writeCalls).toContain("weave Incremental reading/points/a.irdeck");
 	});
+
+	it("skips write when only line endings differ", async () => {
+		const content = JSON.stringify({ version: 1 }, null, 2);
+		const adapter = {
+			exists: vi.fn(async () => true),
+			read: vi.fn(async () => content.replace(/\n/g, "\r\n")),
+			write: vi.fn(async () => undefined),
+		};
+
+		await safeWriteJson(adapter, "weave Incremental reading/points/a.irdeck", content);
+
+		expect(adapter.write).not.toHaveBeenCalled();
+	});
 });

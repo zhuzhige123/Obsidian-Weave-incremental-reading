@@ -34,7 +34,7 @@ export function getEpubReaderDisplayName(): string {
 }
 
 /** @deprecated Use {@link getEpubReaderDisplayName} for localized display name. */
-export const EPUB_READER_DISPLAY_NAME = "Weave EPUB 阅读器";
+export const EPUB_READER_DISPLAY_NAME = "Weave Reader";
 
 export function getEpubReaderPluginAvailability(
 	app: App,

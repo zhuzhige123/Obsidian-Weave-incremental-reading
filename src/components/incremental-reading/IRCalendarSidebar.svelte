@@ -46,6 +46,8 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   import {
     buildVisibleDayCountsByDate,
     mergeCalendarDayCountMaps,
+    rebaseCalendarDayCountsForDeckFilter,
+    replaceMonthCalendarDayCounts,
   } from '../../services/incremental-reading/IRCalendarDayCountSync';
   import { patchCalendarProjectionDaySlices } from '../../services/incremental-reading/IRScheduleRefreshService';
   import { getSharedIRScheduleIndexService } from '../../services/incremental-reading/IRScheduleIndexService';
@@ -56,7 +58,8 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     isPastCalendarDate,
     isPastCalendarDateKey,
   } from '../../services/incremental-reading/IRCalendarHistoryUtils';
-  import { VIEW_TYPE_IR_CALENDAR } from '../../views/IRCalendarView';
+  import { IRCalendarView, VIEW_TYPE_IR_CALENDAR } from '../../views/IRCalendarView';
+  import { populateCalendarTopicFilterMenu } from './ir-calendar-topic-filter-menu';
   import { runIdleBatchedTasks } from '../../utils/idle-task-queue';
   import { resolveWorkspaceActiveLeaf } from '../../utils/workspace-navigation';
   import {
@@ -66,6 +69,8 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     buildScheduleItemFromPdfTask,
     type ScheduleItem
   } from '../../services/incremental-reading/IRCalendarScheduleItem';
+  import { resolveChunkBlockSourcePath } from '../../services/incremental-reading/ir-chunk-block-source-path';
+  import { shouldHideReadingListItem } from '../../services/incremental-reading/ir-reading-list-item-state';
   import { compareScheduleItemsForDailyQueue, collectScheduleItemDateKeys } from '../../services/incremental-reading/IRScheduleItemSort';
   import {
     capItemLoadMinutes,
@@ -85,6 +90,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   import {
     recomputeAndBroadcastIRData,
     broadcastPriorityChangeUpdate,
+    isFullInvalidationRecomputeReason,
     isProjectionPrimaryDataUpdate,
     type UpdatedEventDetail
   } from '../../services/incremental-reading/IRScheduleRefreshService';
@@ -96,11 +102,18 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   import { enqueueScheduleFinalize } from '../../services/incremental-reading/IRScheduleFinalizeCoordinator';
   import { getSharedIRWorkspaceSnapshotService } from '../../services/incremental-reading/IRWorkspaceSnapshotService';
   import { calculatePsi } from '../../services/incremental-reading/IRCoreAlgorithmsV4';
+  import { formatIRPriorityLabel } from '../../services/incremental-reading/IRPriorityDisplay';
+  import { clampParagraphPriorityUi } from '../../services/incremental-reading/paragraph-workbench/paragraph-reading-shell';
   import type { PreviewDetails } from './ir-schedule-impact-preview-types';
   import { MaterialImportModalObsidian } from './MaterialImportModalObsidian';
   import { AddReadingTargetModalObsidian } from './AddReadingTargetModalObsidian';
   import { canEditReadingPointLink, resolveReadingPointOpenLink } from '../../services/incremental-reading/reading-point-edit/IRReadingPointEditLinkResolver';
   import { tryOpenReadingPointFromScheduleItem, openResolvedResumeLinkWithMarkdownFocus } from '../../services/incremental-reading/reading-point-edit/IRReadingPointOpenNavigation';
+  import {
+    buildParagraphWorkbenchOpenInputFromScheduleItem,
+    isScheduleItemParagraphWorkbenchEligible,
+    shouldOpenMaterialsInParagraphWorkbench,
+  } from '../../services/incremental-reading/paragraph-workbench/paragraph-workbench-from-schedule';
   import {
     closeActiveReadingPointPrompt,
     openReadingPointTagsPrompt,
@@ -131,7 +144,6 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   } from './IRContinueReadingSuggestionsModalObsidian';
   import IRBlockInfoModal from './IRBlockInfoModal.svelte';
   import IRReviewReminderModal from './IRReviewReminderModal.svelte';
-  import { VaultFileSuggestModal } from '../../modals/VaultFileSuggestModal';
   import {
     createAssociatedMarkdownNote,
     createWebExcerptCarrierNote,
@@ -159,13 +171,13 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   import { readAdvancedScheduleSettingsSnapshot } from '../../utils/ir-plugin-host-access';
   import { currentLanguage, tr } from '../../utils/i18n';
   import { getChunkTopicIds, getTaskTopicId } from '../../utils/ir-topic-compat';
-  import { showObsidianConfirm, showObsidianInput } from '../../utils/obsidian-confirm';
+  import { showObsidianConfirm } from '../../utils/obsidian-confirm';
   import { showMissingSourceDocumentModal } from './MissingSourceDocumentModal';
   import { IRMonitoringService } from '../../services/incremental-reading/IRMonitoringService';
   import { resolveScheduleItemWebUrl } from '../../services/incremental-reading/ir-web-reading-point';
   import { resolveIRReadableMarkdownTargetFolder } from '../../services/incremental-reading/IRReadableMarkdownPathResolver';
   import { openObsidianWebUrl } from '../../services/obsidian/obsidian-open-web-url';
-  import { resolveScheduleItemTypeBadge, resolveScheduleItemTypeIcon } from '../../services/incremental-reading/IRCalendarScheduleItemTypeBadge';
+  import { indexScheduleItemTypesForDay, resolveScheduleItemTypeBadge, resolveScheduleItemTypeIcon } from '../../services/incremental-reading/IRCalendarScheduleItemTypeBadge';
   import { evaluateScheduleItemSourceMissing } from '../../services/incremental-reading/ir-calendar-source-existence';
   import { remapVaultPath } from '../../utils/ir-vault-path-remap';
   import type { IRCalendarSidebarSettings } from '../../types/plugin-settings.d';
@@ -200,7 +212,6 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   import IRCalendarFooterTimerBar from './ir-calendar-sidebar/IRCalendarFooterTimerBar.svelte';
   import IRCalendarBatchToolbar from './ir-calendar-sidebar/IRCalendarBatchToolbar.svelte';
   import IRCalendarDayLoadPopover from './ir-calendar-sidebar/IRCalendarDayLoadPopover.svelte';
-  import IRCalendarBackgroundWall from './ir-calendar-sidebar/IRCalendarBackgroundWall.svelte';
   import IRCalendarPriorityMenu from './ir-calendar-sidebar/IRCalendarPriorityMenu.svelte';
   import IRCalendarSchedulingMenu from './ir-calendar-sidebar/IRCalendarSchedulingMenu.svelte';
   import IRCalendarAddReadingPointHost from './ir-calendar-sidebar/IRCalendarAddReadingPointHost.svelte';
@@ -228,34 +239,32 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   import {
     buildIRCalendarSearchContext,
     formatSearchResultDateLabel as formatSearchResultDateLabelText,
+    collectSearchAvailableYamlKeys,
     getMatchedSearchEntries as collectMatchedSearchEntries,
     getMaterialTagLabels as resolveMaterialTagLabels,
     getScheduleItemDeckName as resolveScheduleItemDeckName,
-    getScheduleItemFrontmatter as resolveScheduleItemFrontmatter,
     getScheduleItemLabel as resolveScheduleItemLabel,
     getScheduleItemSourceLabel as resolveScheduleItemSourceLabel,
     getSearchableScheduleEntries as collectSearchableScheduleEntries,
     getSearchResultIdentityKey,
     getSourceDisplayLabel,
     normalizeSourcePathKey,
+    searchQueryNeedsReadingPointTags,
     type IRCalendarSearchContext
   } from './ir-calendar-search-logic';
   import { mergeSearchAvailableTags } from './ir-calendar-search-tags';
   import {
-    formatCompactTimerDuration as formatCompactTimerDurationText,
-    formatTimerDuration as formatTimerDurationText,
     getDisplayedTimerSeconds as resolveDisplayedTimerSeconds,
-    getReadingTimerButtonTitle as resolveReadingTimerButtonTitle
   } from './ir-calendar-timer-utils';
   import type { IRCalendarSearchResultEntry } from './ir-calendar-sidebar-types';
   import {
-    populateCalendarBackgroundWallMenu,
     populateCalendarFolderSubscriptionSyncMenu,
     populateCalendarMaterialImportMenu,
     populateCalendarTodayBacklogRebalanceMenu,
     populateCalendarViewModeMenu
   } from './ir-calendar-tools-menu';
   import {
+    collectTodayBacklogRebalanceCandidates,
     rebalanceTodayReadingPointBacklog,
     selectTodayBacklogRebalancePlan,
   } from '../../services/incremental-reading/IRTodayBacklogRebalanceService';
@@ -264,6 +273,8 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
 
   interface Props {
     plugin: AnkiObsidianPlugin;
+    /** ItemView.containerEl — toolbar portals here as sibling of .view-content (file-explorer). */
+    leafContentEl?: HTMLElement | null;
     initialDeckId?: string;
     initialDeckName?: string;
     sourceFilePath?: string;
@@ -277,10 +288,10 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     autoStartNextTimer?: boolean;
   }
 
-  const DEFAULT_CALENDAR_BACKGROUND_WALL_FADE_PERCENT = 72;
   const CALENDAR_RECONCILE_INTERACTION_PAUSE_MS = 1600;
   const CALENDAR_RECONCILE_MAX_FAILURES_BEFORE_DEGRADED = 3;
   const CALENDAR_RECONCILE_DEGRADED_COOLDOWN_MS = 30_000;
+  const SEARCH_FILTER_DEBOUNCE_MS = 180;
 
   type CalendarDataPhase =
     | 'cold_start_blocking'
@@ -309,21 +320,8 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     showReadingPointTypeLabels: false,
     showMissingSourceIndicators: true,
     hideTodayCompletedReadingPoints: false,
-    backgroundWall: {
-      imagePath: '',
-      fadePercent: DEFAULT_CALENDAR_BACKGROUND_WALL_FADE_PERCENT
-    }
+    hideArchivedReadingPoints: false,
   };
-  const CALENDAR_BACKGROUND_WALL_IMAGE_EXTENSIONS = new Set([
-    'png',
-    'jpg',
-    'jpeg',
-    'webp',
-    'gif',
-    'svg',
-    'bmp',
-    'avif'
-  ]);
 
   function ensurePremiumFeature(featureId: string): boolean {
     return ensureIRPremiumFeature(plugin.app, featureId);
@@ -335,6 +333,38 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
 
   function shouldShowPremiumFeatureEntry(featureId: string): boolean {
     return PremiumFeatureGuard.getInstance().shouldShowFeatureEntry(featureId);
+  }
+
+  function canUsePremiumFeature(featureId: string): boolean {
+    return PremiumFeatureGuard.getInstance().canUseFeature(featureId);
+  }
+
+  function isContinuousReadingEffectivelyEnabled(): boolean {
+    return (
+      continuousReadingEnabled &&
+      canUsePremiumFeature(PREMIUM_FEATURES.CONTINUOUS_READING)
+    );
+  }
+
+  function isSchedulingPreviewEffectivelyEnabled(): boolean {
+    return (
+      showSchedulingPreview &&
+      canUsePremiumFeature(PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS)
+    );
+  }
+
+  function isReadingPointTypeLabelsEffectivelyEnabled(): boolean {
+    return (
+      showReadingPointTypeLabels &&
+      canUsePremiumFeature(PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS)
+    );
+  }
+
+  function isHideTodayCompletedEffectivelyEnabled(): boolean {
+    return (
+      hideTodayCompletedReadingPoints &&
+      canUsePremiumFeature(PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS)
+    );
   }
 
   function hasVisibleAssociatedNote(material: ScheduleItem): boolean {
@@ -384,11 +414,17 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
 
   let {
     plugin,
+    leafContentEl = null,
     initialDeckId = '',
     initialDeckName = '',
     sourceFilePath = ''
   }: Props = $props();
   let t = $derived($tr);
+
+  /** Local topic filter; seeded from leaf mount props, then switchable from the header chip. */
+  let activeDeckFilterIdState = $state(String(initialDeckId || '').trim());
+  let activeDeckFilterNameState = $state(String(initialDeckName || '').trim());
+  let focusedSourceFilePath = $state(String(sourceFilePath || '').trim());
 
   let currentDate = $state(new Date());
   let selectedDate = $state(new Date());
@@ -429,7 +465,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   const SELECTED_DATE_HYDRATION_RETRY_MS = 5_000;
   let doneItemsLoadToken = 0;
   let openMaterialInFlightId: string | null = null;
-  /** 安排完成后的 L1 本地队列已更新，抑制紧随其后的 complete_block 侧栏重载（避免抖动）。 */
+  /** 安排完成后的 L1 本地队列已更新，抑制紧随其后的 schedule_menu / postpone 侧栏重载（避免抖动）。 */
   let suppressSidebarRefreshForDateKey = '';
   let suppressSidebarRefreshUntilMs = 0;
   /** 某日期已尝试过本地切片加载（含空列表），避免 $effect 在「热力有数、列表为空」时死循环。 */
@@ -458,9 +494,6 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   let searchCatalogTags = $state<string[]>([]);
   let activeReadingTagFilter = $state('');
   let showSearchPanel = $state(false);
-  let calendarBackgroundWallImagePath = $state('');
-  let calendarBackgroundWallImageUrl = $state('');
-  let calendarBackgroundWallFadePercent = $state<number>(DEFAULT_CALENDAR_BACKGROUND_WALL_FADE_PERCENT);
   let searchQuery = $state('');
   let parsedSearchQuery = $state<SearchQuery | null>(null);
   let continueReadingActionIds = $state(new Set<string>());
@@ -542,6 +575,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   let showReadingPointTypeLabels = $state(false);
   let showMissingSourceIndicators = $state(true);
   let hideTodayCompletedReadingPoints = $state(false);
+  let hideArchivedReadingPoints = $state(false);
   let missingSourcePointIds = $state(new Set<string>());
   let calendarViewMode = $state<IRCalendarViewMode>('full');
   let expandedMaterialIds = $state(new Set<string>());
@@ -551,8 +585,6 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   type TimerPauseReason = 'manual' | 'switch' | 'completed' | 'skipped';
   let activeReadingTimer = $state<ActiveReadingTimerState | null>(null);
   let timerTotalsByBlockId = $state<Record<string, number>>({});
-  let timerNowMs = $state(Date.now());
-  let timerTickIntervalId = $state<number | null>(null);
   let timerBusyBlockId = $state<string | null>(null);
   let batchSelectedIds = $state(new Set<string>());
   let batchSelectionMode = $state(false);
@@ -577,6 +609,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   let pendingLocalRefreshGeneratedAt = 0;
   let lastLocallyHandledBroadcastGeneratedAt = 0;
   let debounceTimer: number | null = null;
+  let searchFilterDebounceTimer: number | null = null;
   let missingSourceScanTimer: number | null = null;
   let missingSourceScanToken = 0;
   let missingSourceRetryTimer: number | null = null;
@@ -654,13 +687,6 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     activeReadingTimer = runtimeState.activeReadingTimer
       ? { ...runtimeState.activeReadingTimer }
       : null;
-    timerNowMs = Date.now();
-
-    if (activeReadingTimer) {
-      ensureTimerTicker();
-    } else {
-      clearTimerTicker();
-    }
   }
 
   async function removeLocalMaterialReferencesBatch(materialIds: Iterable<string>): Promise<void> {
@@ -737,9 +763,9 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
 
     try {
       const queryService = getCalendarQueryService();
-      const scheduleFingerprint = (
-        await getSharedIRScheduleIndexService(plugin.app).getScheduleSources()
-      ).scheduleFingerprint;
+      const scheduleFingerprint =
+        (await getSharedIRScheduleIndexService(plugin.app).peekScheduleFingerprint()) ||
+        '';
       await patchCalendarProjectionDaySlices(plugin.app, {
         cacheKey: queryService.buildQueryCacheKeyForDeckIds(
           getActiveDeckIdsForQuery(),
@@ -768,10 +794,6 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     return {
       ...DEFAULT_CALENDAR_SIDEBAR_SETTINGS,
       ...(raw || {}),
-      backgroundWall: {
-        ...DEFAULT_CALENDAR_SIDEBAR_SETTINGS.backgroundWall,
-        ...(raw?.backgroundWall || {})
-      }
     };
   }
 
@@ -782,11 +804,10 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     showReadingPointTypeLabels = settings.showReadingPointTypeLabels === true;
     showMissingSourceIndicators = settings.showMissingSourceIndicators !== false;
     hideTodayCompletedReadingPoints = settings.hideTodayCompletedReadingPoints === true;
+    hideArchivedReadingPoints = settings.hideArchivedReadingPoints === true;
     calendarViewMode = resolveIRCalendarViewMode(settings.calendarViewMode);
-    updateCalendarBackgroundWallState(settings.backgroundWall?.imagePath || '');
-    calendarBackgroundWallFadePercent = normalizeCalendarBackgroundWallFadePercent(settings.backgroundWall?.fadePercent);
 
-    if (!continuousReadingEnabled) {
+    if (!isContinuousReadingEffectivelyEnabled()) {
       expandedMaterialIds = new Set();
     }
     void ensureParentRelationRuntime();
@@ -798,10 +819,6 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     const nextSettings: IRCalendarSidebarSettings = {
       ...currentSettings,
       ...patch,
-      backgroundWall: {
-        ...(currentSettings.backgroundWall || {}),
-        ...(patch.backgroundWall || {})
-      }
     };
 
     if (typeof plugin.saveIRCalendarSidebarSettings === 'function') {
@@ -818,6 +835,9 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   }
 
   async function setContinuousReadingEnabled(enabled: boolean): Promise<void> {
+    if (enabled && !ensurePremiumFeature(PREMIUM_FEATURES.CONTINUOUS_READING)) {
+      return;
+    }
     continuousReadingEnabled = enabled;
     if (!enabled) {
       expandedMaterialIds = new Set();
@@ -833,56 +853,6 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     }
   }
 
-  async function setCalendarBackgroundWallFadePercent(fadePercent: number): Promise<void> {
-    const nextFadePercent = normalizeCalendarBackgroundWallFadePercent(fadePercent);
-    const previousFadePercent = calendarBackgroundWallFadePercent;
-    calendarBackgroundWallFadePercent = nextFadePercent;
-
-    try {
-      await saveCalendarSidebarSettings({
-        backgroundWall: {
-          fadePercent: nextFadePercent
-        }
-      });
-      new Notice(t('irSidebar.notices.backgroundWallFadeSet'));
-    } catch (error) {
-      logger.warn('[IRCalendarSidebar] Failed to save calendar background wall fade percent:', error);
-      calendarBackgroundWallFadePercent = previousFadePercent;
-      new Notice(t('irSidebar.notices.settingsSaveFailed'));
-    }
-  }
-
-  async function promptCalendarBackgroundWallFadePercent(): Promise<void> {
-    const input = await showObsidianInput(
-      plugin.app,
-      t('irSidebar.header.backgroundWallFadePrompt'),
-      String(calendarBackgroundWallFadePercent),
-      {
-        title: t('irSidebar.header.backgroundWallFadeTitle'),
-        placeholder: t('irSidebar.header.backgroundWallFadePlaceholder'),
-        confirmText: t('irSidebar.header.backgroundWallFadeSet', { value: Number(calendarBackgroundWallFadePercent) })
-      }
-    );
-
-    if (input === null) {
-      return;
-    }
-
-    const trimmed = String(input || '').trim();
-    if (!/^\d+$/.test(trimmed)) {
-      new Notice(t('irSidebar.notices.backgroundWallFadeInvalid'));
-      return;
-    }
-
-    const value = Number(trimmed);
-    if (!Number.isInteger(value) || value < 0 || value > 100) {
-      new Notice(t('irSidebar.notices.backgroundWallFadeInvalid'));
-      return;
-    }
-
-    await setCalendarBackgroundWallFadePercent(value);
-  }
-
   async function setCalendarViewMode(nextMode: IRCalendarViewMode): Promise<void> {
     const resolvedMode = resolveIRCalendarViewMode(nextMode);
     calendarViewMode = resolvedMode;
@@ -896,6 +866,9 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   }
 
   async function setShowSchedulingPreviewEnabled(enabled: boolean): Promise<void> {
+    if (enabled && !ensurePremiumFeature(PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS)) {
+      return;
+    }
     showSchedulingPreview = enabled;
 
     try {
@@ -912,6 +885,9 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   }
 
   async function setShowReadingPointTypeLabelsEnabled(enabled: boolean): Promise<void> {
+    if (enabled && !ensurePremiumFeature(PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS)) {
+      return;
+    }
     showReadingPointTypeLabels = enabled;
 
     try {
@@ -946,12 +922,26 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   }
 
   async function setHideTodayCompletedReadingPointsEnabled(enabled: boolean): Promise<void> {
+    if (enabled && !ensurePremiumFeature(PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS)) {
+      return;
+    }
     hideTodayCompletedReadingPoints = enabled;
 
     try {
       await saveCalendarSidebarSettings({ hideTodayCompletedReadingPoints: enabled });
     } catch (error) {
       logger.warn('[IRCalendarSidebar] Failed to save hide-today-completed setting:', error);
+      new Notice(t('irSidebar.notices.settingsSaveFailed'));
+    }
+  }
+
+  async function setHideArchivedReadingPointsEnabled(enabled: boolean): Promise<void> {
+    hideArchivedReadingPoints = enabled;
+
+    try {
+      await saveCalendarSidebarSettings({ hideArchivedReadingPoints: enabled });
+    } catch (error) {
+      logger.warn('[IRCalendarSidebar] Failed to save hide-archived setting:', error);
       new Notice(t('irSidebar.notices.settingsSaveFailed'));
     }
   }
@@ -964,7 +954,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   }
 
   function getReadingPointTypeIndicator(material: ScheduleItem): { icon: string; label: string } | null {
-    if (!showReadingPointTypeLabels) {
+    if (!isReadingPointTypeLabelsEffectivelyEnabled()) {
       return null;
     }
 
@@ -979,115 +969,22 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     };
   }
 
-  function isCalendarBackgroundWallImageFile(file: TFile | null | undefined): file is TFile {
-    if (!(file instanceof TFile)) {
-      return false;
-    }
-    return CALENDAR_BACKGROUND_WALL_IMAGE_EXTENSIONS.has(String(file.extension || '').toLowerCase());
-  }
-
-  function normalizeCalendarBackgroundWallFadePercent(value: unknown): number {
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed)) {
-      return DEFAULT_CALENDAR_BACKGROUND_WALL_FADE_PERCENT;
-    }
-    return Math.max(0, Math.min(100, Math.round(parsed)));
-  }
-
-  function getCalendarBackgroundWallImageFiles(): TFile[] {
-    return plugin.app.vault
-      .getFiles()
-      .filter((file) => isCalendarBackgroundWallImageFile(file))
-      .sort((left, right) => {
-        const timeDelta = Number(right.stat?.mtime || 0) - Number(left.stat?.mtime || 0);
-        if (timeDelta !== 0) {
-          return timeDelta;
-        }
-        return left.path.localeCompare(right.path, 'zh-CN');
-      });
-  }
-
-  function resolveCalendarBackgroundWallImageUrl(imagePath: string): string {
-    const normalizedPath = normalizePath(String(imagePath || '').trim());
-    if (!normalizedPath) {
-      return '';
-    }
-
-    const abstractFile = plugin.app.vault.getAbstractFileByPath(normalizedPath);
-    const file = abstractFile instanceof TFile ? abstractFile : null;
-    if (!isCalendarBackgroundWallImageFile(file)) {
-      return '';
-    }
-
-    try {
-      return plugin.app.vault.getResourcePath(file);
-    } catch (error) {
-      logger.warn('[IRCalendarSidebar] Failed to resolve calendar background wall image URL:', error);
-      return '';
-    }
-  }
-
-  function updateCalendarBackgroundWallState(imagePath: string): void {
-    calendarBackgroundWallImagePath = normalizePath(String(imagePath || '').trim());
-    calendarBackgroundWallImageUrl = resolveCalendarBackgroundWallImageUrl(calendarBackgroundWallImagePath);
-  }
-
-  async function chooseCalendarBackgroundWallImage(): Promise<void> {
-    const picker = new VaultFileSuggestModal(plugin.app, {
-      placeholder: t('irSidebar.header.backgroundWallPickerPlaceholder'),
-      files: getCalendarBackgroundWallImageFiles(),
-      icon: 'image',
-      showFileIcon: false,
-      showFilePath: false,
-      anchorRect: calendarToolsTriggerEl?.getBoundingClientRect() ?? undefined,
-      preferredWidth: 540
-    });
-
-    const file = await picker.openAndSelect();
-    if (!file) {
-      return;
-    }
-
-    const nextPath = normalizePath(file.path);
-    updateCalendarBackgroundWallState(nextPath);
-
-    try {
-      await saveCalendarSidebarSettings({
-        backgroundWall: {
-          imagePath: nextPath
-        }
-      });
-      new Notice(t('irSidebar.notices.backgroundWallSet'));
-    } catch (error) {
-      logger.warn('[IRCalendarSidebar] Failed to save calendar background wall image:', error);
-      updateCalendarBackgroundWallState(getCalendarSidebarSettings().backgroundWall?.imagePath || '');
-      new Notice(t('irSidebar.notices.settingsSaveFailed'));
-    }
-  }
-
-  async function clearCalendarBackgroundWallImage(): Promise<void> {
-    updateCalendarBackgroundWallState('');
-
-    try {
-      await saveCalendarSidebarSettings({
-        backgroundWall: {
-          imagePath: ''
-        }
-      });
-      new Notice(t('irSidebar.notices.backgroundWallCleared'));
-    } catch (error) {
-      logger.warn('[IRCalendarSidebar] Failed to clear calendar background wall image:', error);
-      updateCalendarBackgroundWallState(getCalendarSidebarSettings().backgroundWall?.imagePath || '');
-      new Notice(t('irSidebar.notices.settingsSaveFailed'));
-    }
-  }
-
   function handleSearch(query: string): void {
     searchQuery = query;
-    parsedSearchQuery = query.trim() ? parseSearchQuery(query) : null;
-    if (query.trim()) {
-      void ensureSearchScopeLoaded();
+    const trimmed = query.trim();
+    if (searchFilterDebounceTimer !== null) {
+      window.clearTimeout(searchFilterDebounceTimer);
+      searchFilterDebounceTimer = null;
     }
+    if (!trimmed) {
+      parsedSearchQuery = null;
+      return;
+    }
+    searchFilterDebounceTimer = window.setTimeout(() => {
+      searchFilterDebounceTimer = null;
+      parsedSearchQuery = parseSearchQuery(query);
+      void ensureSearchScopeLoaded();
+    }, SEARCH_FILTER_DEBOUNCE_MS);
   }
 
   function collectVisibleMonthDateKeys(): string[] {
@@ -1138,8 +1035,10 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
         scheduleBackgroundCalendarReconcile(missingDateKeys, deckIds, 'search-r3');
       }
 
-      // 材料过滤仍需 per-item 标签图；搜索路径不可被交互 pause 取消。
-      await refreshReadingPointTagMap(materialsByDate, undefined, { cancellable: false });
+      // 材料过滤的 per-item 标签图仅在 tag: / -tag: 时需要，避免打开搜索就扫全库。
+      if (searchQueryNeedsReadingPointTags(parsedSearchQuery)) {
+        await refreshReadingPointTagMap(materialsByDate, undefined, { cancellable: false });
+      }
     } catch (error) {
       logger.warn('[IRCalendarSidebar] search scope load failed:', error);
     } finally {
@@ -1152,6 +1051,10 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   }
 
   function clearSearch(): void {
+    if (searchFilterDebounceTimer !== null) {
+      window.clearTimeout(searchFilterDebounceTimer);
+      searchFilterDebounceTimer = null;
+    }
     searchQuery = '';
     parsedSearchQuery = null;
   }
@@ -1169,7 +1072,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   }
 
   function getRequestedDeckFilterId(): string {
-    return String(initialDeckId || '').trim();
+    return String(activeDeckFilterIdState || '').trim();
   }
 
   function getActiveDeckFilterId(): string {
@@ -1181,7 +1084,102 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     const activeDeckId = getActiveDeckFilterId();
     if (!activeDeckId) return '';
     const matchedDeck = irDecks.find((deck) => resolveCanonicalDeckId(deck.id) === activeDeckId);
-    return matchedDeck?.name || String(initialDeckName || '').trim() || activeDeckId;
+    return matchedDeck?.name || String(activeDeckFilterNameState || '').trim() || activeDeckId;
+  }
+
+  function getTopicFilterLabel(): string {
+    return getActiveDeckFilterName() || t('irSidebar.header.topicFilterAll');
+  }
+
+  function shouldShowTopicFilterChip(): boolean {
+    return Boolean(getActiveDeckFilterId()) || irDecks.length > 0;
+  }
+
+  function syncFocusDeckFilterToLeaf(deckId: string, deckName: string): void {
+    const leaves = plugin.app.workspace.getLeavesOfType(VIEW_TYPE_IR_CALENDAR);
+    for (const leaf of leaves) {
+      const view = leaf.view;
+      if (view instanceof IRCalendarView) {
+        view.applyFocusDeckFilter({ focusDeckId: deckId, focusDeckName: deckName });
+      }
+    }
+  }
+
+  function rebaseDayCountsToActiveDeckVisibleMaterials(extraDateKeys: string[] = []): void {
+    const visibleCounts = buildVisibleDayCountsByDate(
+      materialsByDate,
+      pinnedByDate,
+      matchesActiveDeckFilter,
+      (dateKey) => getPinnedRoleForDateKey(dateKey) === 'merge'
+    );
+    calendarDayCountsByDate = rebaseCalendarDayCountsForDeckFilter({
+      previousCounts: calendarDayCountsByDate,
+      visibleCounts,
+      extraDateKeys,
+    });
+  }
+
+  function applyTopicFilter(deckId: string, deckName: string): void {
+    const nextId = String(deckId || '').trim();
+    const nextName = String(deckName || '').trim();
+    if (getActiveDeckFilterId() === (nextId ? resolveCanonicalDeckId(nextId) : '') &&
+        activeDeckFilterNameState === nextName &&
+        !focusedSourceFilePath) {
+      return;
+    }
+
+    activeDeckFilterIdState = nextId;
+    activeDeckFilterNameState = nextName;
+    focusedSourceFilePath = '';
+    syncFocusDeckFilterToLeaf(nextId, nextName);
+    syncSelectionToFocusedDeck();
+
+    // 专题作用域变了：立刻按过滤后的可见材料收缩热力，禁止沿用「全部」点数钉住 preparing。
+    const selectedKey = formatDateKey(selectedDate);
+    priorityDatesReconcilePending = false;
+    isSelectedDatePreparing = false;
+    clearSelectedDateHydrationCompletedKeys(selectedKey ? [selectedKey] : undefined);
+    rebaseDayCountsToActiveDeckVisibleMaterials(selectedKey ? [selectedKey] : []);
+    maybeClearCalendarLoadStage();
+
+    void (async () => {
+      await hydrateVisibleMonthHeatmapFromProjection(getActiveDeckIdsForQuery());
+      // 月热力若未命中专题投影，上面会 rebase；再补洞后必须再次收缩，防止 due merge 写回全库摘要。
+      if (selectedKey) {
+        await ensureSelectedDateMaterialsLoaded(selectedKey);
+      }
+      rebaseDayCountsToActiveDeckVisibleMaterials(selectedKey ? [selectedKey] : []);
+      if (selectedKey && isPriorityDateLoadSatisfied(selectedKey)) {
+        priorityDatesReconcilePending = false;
+        maybeClearCalendarLoadStage();
+      }
+    })();
+  }
+
+  function showTopicFilterMenu(event: MouseEvent): void {
+    const menu = new Menu();
+    const activeDeckId = getActiveDeckFilterId();
+    const topics = irDecks
+      .map((deck) => ({
+        id: resolveCanonicalDeckId(deck.id),
+        name: String(deck.name || '').trim() || deck.id,
+      }))
+      .filter((topic) => topic.id)
+      .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN'));
+
+    populateCalendarTopicFilterMenu(menu, {
+      allTitle: t('irSidebar.header.topicFilterAll'),
+      emptyTitle: t('irSidebar.header.topicFilterEmpty'),
+      activeDeckId,
+      topics,
+      onSelectAll: () => {
+        applyTopicFilter('', '');
+      },
+      onSelectTopic: (topic) => {
+        applyTopicFilter(topic.id, topic.name);
+      },
+    });
+    menu.showAtMouseEvent(event);
   }
 
   function matchesActiveDeckFilter(item: ScheduleItem): boolean {
@@ -1258,26 +1256,11 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     return resolveScheduleItemDeckName(material, calendarSearchContext);
   }
 
-  function getScheduleItemFrontmatter(material: ScheduleItem): Record<string, unknown> {
-    return resolveScheduleItemFrontmatter(material, plugin.app);
-  }
-
   function getSearchableScheduleEntries(): IRCalendarSearchResultEntry[] {
     return collectSearchableScheduleEntries({
       materialsByDate,
       pinnedByDate,
       matchesActiveDeckFilter
-    });
-  }
-
-  function getMatchedSearchEntries(): IRCalendarSearchResultEntry[] {
-    return collectMatchedSearchEntries({
-      materialsByDate,
-      pinnedByDate,
-      parsedSearchQuery,
-      matchesActiveDeckFilter,
-      matchesActiveTagFilter,
-      searchContext: calendarSearchContext
     });
   }
 
@@ -1326,13 +1309,13 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
       acknowledgeText: t('irSidebar.calendar.gotIt'),
       removeButtonText: t('irSidebar.calendar.removeThisPoint'),
       removeDescription: t('irSidebar.calendar.removeSourceMissingDesc'),
-      onRemove: async () => {
-        await removeMaterial(material, { sourceMissing: true });
-      }
+      showRemoveAction: true,
     });
 
+    // Close the missing-source modal first, then confirm + delete. Awaiting
+    // remove inside the modal made it look frozen during recompute.
     if (action === 'remove') {
-      return;
+      await removeMaterial(material, { sourceMissing: true });
     }
   }
 
@@ -1488,55 +1471,13 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     return currentItem ? getScheduleItemLabel(currentItem) : activeReadingTimer.title;
   }
 
-  function formatTimerDuration(totalSeconds: number): string {
-    return formatTimerDurationText(totalSeconds);
-  }
-
-  function formatCompactTimerDuration(totalSeconds: number): string {
-    return formatCompactTimerDurationText(totalSeconds, {
-      hoursShort: t('irSidebar.controls.timerHoursShort'),
-      minutesShort: t('irSidebar.controls.timerMinutesShort')
-    });
-  }
-
-  function getDisplayedTimerSeconds(blockId: string): number {
+  function getDisplayedTimerSeconds(blockId: string, nowMs: number = Date.now()): number {
     return resolveDisplayedTimerSeconds({
       blockId,
       activeReadingTimer,
-      timerNowMs,
+      timerNowMs: nowMs,
       timerTotalsByBlockId
     });
-  }
-
-  function getReadingTimerButtonTitle(blockId: string): string {
-    return resolveReadingTimerButtonTitle({
-      blockId,
-      activeReadingTimer,
-      timerNowMs,
-      timerTotalsByBlockId,
-      labels: {
-        pauseReadingTimer: t('irSidebar.controls.pauseReadingTimer'),
-        resumeTimer: (duration) => t('irSidebar.controls.resumeTimer', { duration }),
-        startTimer: t('irSidebar.controls.startTimer')
-      }
-    });
-  }
-
-  function ensureTimerTicker(): void {
-    if (timerTickIntervalId !== null) return;
-    timerTickIntervalId = window.setInterval(() => {
-      timerNowMs = Date.now();
-    }, 1000);
-  }
-
-  function clearTimerTicker(): void {
-    if (timerTickIntervalId === null) return;
-    window.clearInterval(timerTickIntervalId);
-    timerTickIntervalId = null;
-  }
-
-  function isTimerRunningForBlock(blockId: string): boolean {
-    return activeReadingTimer?.blockId === blockId;
   }
 
   async function loadTimerTotalsFromHistory(
@@ -1635,7 +1576,6 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
       }
     }));
     activeReadingTimer = null;
-    clearTimerTicker();
     syncTimerRuntimeState();
 
     if (reason === 'manual') {
@@ -1686,8 +1626,6 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
         startedAtMs: Date.now(),
         baseSeconds
       };
-      timerNowMs = Date.now();
-      ensureTimerTicker();
       syncTimerRuntimeState();
       if (announceStart) {
         new Notice(t('irSidebar.notices.timerStarted', { title: getScheduleItemLabel(currentItem) }));
@@ -1963,6 +1901,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     }
     const loadedCount = countVisibleMaterialsForDate(normalized);
     const heatmapCount = calendarDayCountsByDate.get(normalized) ?? 0;
+    // 专题过滤下热力必须已是专题作用域；若仍大于可见数则未齐。
     if (heatmapCount > loadedCount) {
       return false;
     }
@@ -2097,16 +2036,12 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   }
 
   /**
-   * 本地缓存尝试结束后仍无数据时解除首屏阻塞。
-   * 若选中日热力已有点数而列表仍空，则保持 cold/preparing，避免「壳就绪、列表空白」。
+   * 本地缓存尝试结束后解除「恢复月历缓存」整屏阻塞。
+   * 选中日列表若仍空，由列表区 preparing 态承接，后台 reconcile 补齐；
+   * 禁止因热力点数钉住整屏长达数十秒。
    */
   function markCalendarColdStartResolved(): void {
     if (hasHydratedCalendarData) {
-      return;
-    }
-    const selectedKey = formatDateKey(selectedDate);
-    const heatmapCount = calendarDayCountsByDate.get(selectedKey) ?? 0;
-    if (heatmapCount > 0 && !isDateMaterialsLoadComplete(selectedKey)) {
       return;
     }
     hasHydratedCalendarData = true;
@@ -2122,6 +2057,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     }
 
     const queryService = getCalendarQueryService();
+    const deckScoped = Array.isArray(deckIds) && deckIds.length > 0;
 
     const shell = await queryService.tryGetCalendarShellFromDayIndex({
       deckIds,
@@ -2129,7 +2065,10 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     });
     if (shell) {
       materialsByDate = mergeMaterialsByDate(materialsByDate, shell.result.materialsByDate);
-      mergeCalendarDaySummaries(shell.daySummaries);
+      // 专题模式禁止把壳/due 的全库摘要写进热力；热力只跟可见专题队列走。
+      if (!deckScoped) {
+        mergeCalendarDaySummaries(shell.daySummaries);
+      }
     }
 
     const staleDisk = await queryService.tryGetStaleDiskCalendarResult({
@@ -2147,7 +2086,9 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     });
     if (tier0) {
       materialsByDate = mergeMaterialsByDate(materialsByDate, tier0.result.materialsByDate);
-      mergeCalendarDaySummaries(tier0.daySummaries);
+      if (!deckScoped) {
+        mergeCalendarDaySummaries(tier0.daySummaries);
+      }
     }
 
     // 本地壳路径：due 补洞仅用 warm schedule，禁止 snapshot 扫盘阻塞 UI。
@@ -2171,7 +2112,17 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
         forceReplaceDateKeys: dueMerged.filledDateKeys,
         protectAgainstShrink: true,
       });
-      mergeCalendarDaySummaries(dueMerged.daySummaries);
+      if (!deckScoped) {
+        mergeCalendarDaySummaries(dueMerged.daySummaries);
+      }
+    }
+
+    // 专题模式：热力必须允许收缩到当前专题可见数，否则 preparing 会被全库热力钉死。
+    syncCalendarDayCountsFromLoadedMaterials(priorityDateKeys, {
+      allowShrink: deckScoped,
+    });
+    if (deckScoped) {
+      rebaseDayCountsToActiveDeckVisibleMaterials(priorityDateKeys);
     }
 
     for (const dateKey of priorityDateKeys) {
@@ -2180,7 +2131,6 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
       }
     }
 
-    syncCalendarDayCountsFromLoadedMaterials(priorityDateKeys);
     return arePriorityDatesLoadSatisfied(priorityDateKeys);
   }
 
@@ -2629,10 +2579,26 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     }
     try {
       const monthHeatmap = await hydrateIRCalendarMonthHeatmap(plugin.app, deckIds, [monthKey]);
-      applyMonthHeatmapLoadResult(monthHeatmap);
+      const monthCounts = monthHeatmap?.get(monthKey);
+      if (monthCounts && Object.keys(monthCounts).length > 0) {
+        // 专题/全部作用域切换：整月替换，禁止与旧「全部」热力 max 合并。
+        calendarDayCountsByDate = replaceMonthCalendarDayCounts({
+          previousCounts: calendarDayCountsByDate,
+          monthKey,
+          monthCounts,
+        });
+        syncCalendarDayCountsFromLoadedMaterials(
+          Object.keys(monthCounts),
+          { allowShrink: true }
+        );
+      } else {
+        // 无该作用域月投影：保持专题切换时的可见材料 rebase，不回退到旧热力。
+        rebaseDayCountsToActiveDeckVisibleMaterials();
+      }
       mergeHistoryHeatmapFromCalendarProgress(monthKey);
     } catch (error) {
       logger.debug('[IRCalendarSidebar] Month heatmap projection hydrate skipped:', error);
+      rebaseDayCountsToActiveDeckVisibleMaterials();
       mergeHistoryHeatmapFromCalendarProgress(monthKey);
     }
   }
@@ -2698,23 +2664,35 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     selectedDateHydrationAttemptAtByKey.set(normalizedDateKey, Date.now());
 
     if (hasHydratedCalendarData && calendarDataPhase !== 'cold_start_blocking') {
-      priorityDatesReconcilePending = true;
       const deckIds = getActiveDeckIdsForQuery();
       await ensureIrDeckCatalogLoaded();
       await mergePriorityDatesFromLocalCache([normalizedDateKey], deckIds);
+      syncCalendarDayCountsFromLoadedMaterials([normalizedDateKey], {
+        allowShrink: Boolean(getActiveDeckFilterId()),
+      });
       if (isPriorityDateLoadSatisfied(normalizedDateKey)) {
-        syncCalendarDayCountsFromLoadedMaterials([normalizedDateKey]);
         markSelectedDateHydrationComplete(normalizedDateKey);
         priorityDatesReconcilePending = false;
         maybeClearCalendarLoadStage();
         void ensureDoneItemsVisibleForDate(normalizedDateKey);
         return;
       }
-      if (isCalendarSidebarInteractionPaused() || isDegradedReconcileWindow()) {
-        schedulePriorityDatesBackgroundRefresh([normalizedDateKey], deckIds);
+      // 专题过滤后热力与可见均为 0：视为当日该专题无队列，禁止钉住 preparing 等后台一分钟。
+      const visibleCount = countVisibleMaterialsForDate(normalizedDateKey);
+      const heatmapCount = calendarDayCountsByDate.get(normalizedDateKey) ?? 0;
+      if (visibleCount === 0 && heatmapCount === 0) {
+        markSelectedDateHydrationComplete(normalizedDateKey);
+        priorityDatesReconcilePending = false;
+        maybeClearCalendarLoadStage();
+        scheduleBackgroundCalendarReconcile(
+          [normalizedDateKey],
+          deckIds,
+          'selected-date-empty-deck-quiet'
+        );
         return;
       }
-      await reconcilePriorityDatesForeground([normalizedDateKey], deckIds);
+      priorityDatesReconcilePending = true;
+      schedulePriorityDatesBackgroundRefresh([normalizedDateKey], deckIds);
       return;
     }
 
@@ -2744,23 +2722,11 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     }
   }
 
-  function getHeatLevel(date: Date): number {
-    const count = getScheduledCountForDateKey(formatDateKey(date));
-
-    if (count === 0) return 0;
-    if (count >= 8) return 5;
-    if (count >= 6) return 4;
-    if (count >= 4) return 3;
-    if (count >= 2) return 2;
-    return 1;
+  function getDayTypeDots(date: Date) {
+    return indexScheduleItemTypesForDay(plugin.app, collectDayQueueSourceItems(formatDateKey(date)));
   }
 
-  function getHeatDots(date: Date): number[] {
-    const level = Math.min(getHeatLevel(date), 3);
-    return level > 0 ? Array.from({ length: level }, (_, index) => index) : [];
-  }
-
-  function getCalendarDayVisualState(date: Date): IRCalendarDayVisualState {
+  function computeCalendarDayVisualState(date: Date): IRCalendarDayVisualState {
     const key = formatDateKey(date);
     if (isPastCalendarDate(date, today)) {
       const completedIds = Array.isArray(calendarProgressByDate[key])
@@ -2887,8 +2853,9 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
       return false;
     }
     if (
-      detail.reason !== 'complete_block' &&
+      detail.reason !== 'schedule_menu' &&
       detail.reason !== 'postpone_block' &&
+      detail.reason !== 'complete_block' &&
       detail.reason !== 'ui_refresh'
     ) {
       return false;
@@ -2944,7 +2911,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
 
   function getContinueReadingSourceHints(): Set<string> {
     const hints = new Set<string>();
-    const focusedSource = normalizeSourcePathKey(sourceFilePath);
+    const focusedSource = normalizeSourcePathKey(focusedSourceFilePath);
     if (focusedSource) {
       hints.add(focusedSource);
     }
@@ -3113,6 +3080,9 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   }
 
   function shouldOfferContinueReadingSuggestions(): boolean {
+    if (!canUsePremiumFeature(PREMIUM_FEATURES.CONTINUOUS_READING)) {
+      return false;
+    }
     if (!hasContinueReadingCandidatesAvailable()) {
       return false;
     }
@@ -3142,7 +3112,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
         title: await resolveContinueReadingSuggestionTitle(suggestion.item),
         metaText: suggestion.metaText,
         contextLabel: getContinueReadingDueLabel(suggestion.dayOffset),
-        priorityLabel: `P${suggestion.item.priority || 0}`,
+        priorityLabel: formatIRPriorityLabel(suggestion.item.priority || 0),
         kind: 'scheduled' as const
       }))
     );
@@ -3157,7 +3127,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
         title: await resolveContinueReadingSuggestionTitle(suggestion.item),
         metaText: suggestion.metaText,
         contextLabel: t('irSidebar.calendar.suspended'),
-        priorityLabel: `P${suggestion.item.priority || 0}`,
+        priorityLabel: formatIRPriorityLabel(suggestion.item.priority || 0),
         kind: 'suspended' as const
       }))
     );
@@ -3259,7 +3229,14 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
       const todayDateKey = `${todayStart.getFullYear()}-${String(
         todayStart.getMonth() + 1
       ).padStart(2, '0')}-${String(todayStart.getDate()).padStart(2, '0')}`;
-      const chunks = Object.values((await storage.getAllChunkData()) || {});
+
+      // Align calendar membership with disk before planning (fixes stale inflated counts).
+      await recomputeAndBroadcastIRData(plugin.app, 'manual_reschedule', {
+        priorityDateKeys: [todayDateKey]
+      });
+      await authoritativelyReplacePriorityDateMaterials([todayDateKey]);
+
+      const chunks = await collectTodayBacklogRebalanceCandidates(plugin.app);
       const plan = selectTodayBacklogRebalancePlan({
         chunks,
         todayStartMs: todayStart.getTime(),
@@ -3269,22 +3246,9 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
         maxEstimatedMinutesPerItem: ir.maxEstimatedMinutesPerItem
       });
       const calendarTodayCount = getVisibleMaterialsForDate(todayDateKey).length;
+      const moveCount = plan.spreadCount + plan.moveToPending.length;
 
-      if (plan.moveToPending.length === 0) {
-        if (calendarTodayCount > plan.todayOccupiedBefore) {
-          await recomputeAndBroadcastIRData(plugin.app, 'manual_reschedule', {
-            priorityDateKeys: [todayDateKey]
-          });
-          await authoritativelyReplacePriorityDateMaterials([todayDateKey]);
-          new Notice(
-            t('irSidebar.notices.rebalanceTodayBacklogNoneStale', {
-              before: plan.todayOccupiedBefore,
-              calendar: calendarTodayCount
-            }),
-            5000
-          );
-          return;
-        }
+      if (moveCount === 0) {
         new Notice(t('irSidebar.notices.rebalanceTodayBacklogNone'));
         return;
       }
@@ -3295,7 +3259,9 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
           before: plan.todayOccupiedBefore,
           calendar: calendarTodayCount,
           keep: plan.keep.length,
-          move: plan.moveToPending.length
+          spread: plan.spreadCount,
+          spreadDays: plan.spreadDayCount,
+          pending: plan.moveToPending.length
         }),
         {
           title: t('irSidebar.notices.rebalanceTodayBacklogConfirmTitle'),
@@ -3310,22 +3276,28 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
       const result = await rebalanceTodayReadingPointBacklog({
         app: plugin.app,
         storage,
+        chunks,
         todayStartMs: todayStart.getTime(),
         dailyTimeBudgetMinutes: Number(ir.dailyTimeBudgetMinutes) || 40,
         dailyReadingPointCap: Number(ir.dailyReadingPointCap) || 15,
         maxEstimatedMinutesPerItem: ir.maxEstimatedMinutesPerItem
       });
 
+      const refreshKeys = Array.from(
+        new Set([todayDateKey, ...(result.affectedDateKeys || [])].filter(Boolean))
+      );
       await recomputeAndRefreshSidebar('manual_reschedule', {
         forceRecompute: true,
-        priorityDateKeys: [todayDateKey]
+        priorityDateKeys: refreshKeys
       });
-      // recompute 快路径默认 protectAgainstShrink，会把已移入待放出的旧项留在今日列表。
-      await authoritativelyReplacePriorityDateMaterials([todayDateKey]);
+      // recompute 快路径默认 protectAgainstShrink，必须权威覆盖已改写的日期。
+      await authoritativelyReplacePriorityDateMaterials(refreshKeys);
       new Notice(
         t('irSidebar.notices.rebalanceTodayBacklogDone', {
           kept: result.keptToday,
-          moved: result.movedToPending,
+          spread: result.spreadCount,
+          spreadDays: result.spreadDayCount,
+          pending: result.movedToPending,
           pinned: result.protectedPinned
         }),
         5000
@@ -3350,19 +3322,14 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
         });
     });
 
-    if (shouldShowPremiumFeatureEntry(PREMIUM_FEATURES.ANALYTICS_VIEW)) {
-      menu.addItem((item) => {
-        item
-          .setTitle(premiumMenuTitle(t('irSidebar.header.analyticsTitle'), PREMIUM_FEATURES.ANALYTICS_VIEW))
-          .setIcon('bar-chart-2')
-          .onClick(() => {
-            if (!ensurePremiumFeature(PREMIUM_FEATURES.ANALYTICS_VIEW)) {
-              return;
-            }
-            openAnalyticsModal();
-          });
-      });
-    }
+    menu.addItem((item) => {
+      item
+        .setTitle(t('irSidebar.header.analyticsTitle'))
+        .setIcon('bar-chart-2')
+        .onClick(() => {
+          openAnalyticsModal();
+        });
+    });
 
     menu.addItem((item) => {
       item
@@ -3395,39 +3362,6 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
             return;
           }
           void plugin.syncIncrementalReadingFolderSubscriptionFromSettings?.({ trigger: 'manual' });
-        }
-      });
-    }
-
-    if (shouldShowPremiumFeatureEntry(PREMIUM_FEATURES.CALENDAR_BACKGROUND_WALL)) {
-      menu.addSeparator();
-
-      populateCalendarBackgroundWallMenu(menu, {
-        backgroundWallTitle: premiumMenuTitle(t('irSidebar.header.backgroundWallTitle'), PREMIUM_FEATURES.CALENDAR_BACKGROUND_WALL),
-        chooseTitle: premiumMenuTitle(t('irSidebar.header.backgroundWallChoose'), PREMIUM_FEATURES.CALENDAR_BACKGROUND_WALL),
-        clearTitle: premiumMenuTitle(t('irSidebar.header.backgroundWallClear'), PREMIUM_FEATURES.CALENDAR_BACKGROUND_WALL),
-        fadeTitle: premiumMenuTitle(
-          t('irSidebar.header.backgroundWallFadeSet', { value: Number(calendarBackgroundWallFadePercent) }),
-          PREMIUM_FEATURES.CALENDAR_BACKGROUND_WALL
-        ),
-        hasImage: Boolean(calendarBackgroundWallImagePath),
-        onChoose: () => {
-          if (!ensurePremiumFeature(PREMIUM_FEATURES.CALENDAR_BACKGROUND_WALL)) {
-            return;
-          }
-          void chooseCalendarBackgroundWallImage();
-        },
-        onClear: () => {
-          if (!ensurePremiumFeature(PREMIUM_FEATURES.CALENDAR_BACKGROUND_WALL)) {
-            return;
-          }
-          void clearCalendarBackgroundWallImage();
-        },
-        onSetFade: () => {
-          if (!ensurePremiumFeature(PREMIUM_FEATURES.CALENDAR_BACKGROUND_WALL)) {
-            return;
-          }
-          void promptCalendarBackgroundWallFadePercent();
         }
       });
     }
@@ -3973,6 +3907,11 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
       await refreshPriorityCalendarDays(priorityDateKeys, { deckIds: options.deckIds });
       // 快路径不跑 loadData，但仍可能新建/改名专题（导入、加阅读目标等），需刷新专题目录供搜索。
       await refreshIrDeckCatalogFromStorage();
+      // External completion writers update calendar-progress; keep processed state in sync
+      // unless the caller already applied an optimistic local progress patch.
+      if (options.includeProgress !== false) {
+        void loadCalendarProgress();
+      }
       await restoreExpandedMaterialSiblings(previouslyExpanded);
       syncContinueReadingSuggestionsModalVisibility();
       return;
@@ -4261,12 +4200,35 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
 
     const chunk = await getWorkspaceChunkById(item.id);
     if (chunk) {
+      const sourceId = String(chunk.sourceId || '').trim();
+      let sourceOriginalPath = '';
+      if (sourceId) {
+        const cachedSnapshot = getWorkspaceSnapshotService().getCachedWorkspaceData();
+        sourceOriginalPath = String(
+          cachedSnapshot?.sourcesRecord?.[sourceId]?.originalPath || ''
+        ).trim();
+        if (!sourceOriginalPath) {
+          try {
+            const storage = await getStorage();
+            const source = await storage.getSource(sourceId);
+            sourceOriginalPath = String(source?.originalPath || '').trim();
+          } catch (error) {
+            logger.warn('[IRCalendarSidebar] resolve source path for archive failed', error);
+          }
+        }
+      }
       return {
         id: chunk.chunkId,
-        sourcePath: chunk.filePath,
+        sourcePath: resolveChunkBlockSourcePath({
+          sourceOriginalPath,
+          fallbackSourceFile: item.sourceFile,
+          chunkFilePath: chunk.filePath,
+        }),
         blockId: chunk.chunkId,
         contentHash: '',
         status: chunk.scheduleStatus || 'new',
+        doneReason: chunk.doneReason,
+        doneAt: chunk.doneAt,
         priorityUi: chunk.priorityUi ?? chunk.priorityEff ?? item.priority ?? 5,
         priorityEff: chunk.priorityEff ?? chunk.priorityUi ?? item.priority ?? 5,
         intervalDays: chunk.intervalDays ?? item.intervalDays ?? 1,
@@ -4422,6 +4384,36 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     }
     openMaterialInFlightId = materialId;
     try {
+      // Only Markdown `#^blockId` points, and only when the setting is enabled.
+      // Canvas / EPUB / PDF / web always use native open+focus below.
+      const openInWorkbench =
+        shouldOpenMaterialsInParagraphWorkbench(
+          plugin.settings.incrementalReading?.paragraphWorkbench,
+        ) &&
+        isScheduleItemParagraphWorkbenchEligible(plugin.app, material) &&
+        PremiumFeatureGuard.getInstance().canUseFeature(
+          PREMIUM_FEATURES.PARAGRAPH_WORKBENCH,
+        );
+      if (openInWorkbench) {
+        try {
+          const workbenchInput = await buildParagraphWorkbenchOpenInputFromScheduleItem(
+            plugin.app,
+            material,
+          );
+          if (workbenchInput) {
+            await plugin.openParagraphReadingWorkbench(workbenchInput);
+            return;
+          }
+          new Notice(t('irParagraphWorkbench.openFromMaterialsLocateFailed'));
+        } catch (error) {
+          logger.warn(
+            '[IRCalendarSidebar] paragraph workbench open failed; falling back to resume link',
+            error,
+          );
+          new Notice(t('irParagraphWorkbench.openFromMaterialsLocateFailed'));
+        }
+      }
+
       if (await tryOpenReadingPointFromScheduleItem(plugin.app, material)) {
         return;
       }
@@ -5398,7 +5390,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
       schedulingPreviewByAction = previews;
       schedulingMenuPreviewState = 'ready';
 
-      if (showSchedulingPreview) {
+      if (isSchedulingPreviewEffectivelyEnabled()) {
         void loadSchedulingImpactPreviews(material, block, loadToken);
       }
     } catch (error) {
@@ -5417,7 +5409,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     if (!target) return;
 
     try {
-      const ui = Math.max(0, Math.min(10, nextUi));
+      const ui = clampParagraphPriorityUi(nextUi);
       const oldPriorityUi = target.explanation?.manualPriority ?? target.priority ?? 5;
       const scheduler = await getV4SchedulerService();
       const block = await resolveScheduleItemToBlockV4(target);
@@ -5482,12 +5474,12 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   }
 
   /**
-   * 归档/搁置后立刻从月历日队列剔除，并强制重算刷新。
+   * 搁置后立刻从月历日队列剔除，并强制重算刷新。
    * 仅靠 recompute 快路径时，protectAgainstShrink 会把已失效项留在 materialsByDate。
    */
   async function evictInactiveMaterialFromSidebar(
     material: ScheduleItem,
-    reason: 'archive_block' | 'suspend_block',
+    reason: 'suspend_block',
     deckId: string
   ): Promise<void> {
     const affectedDateKeys = Array.from(
@@ -5513,6 +5505,53 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     });
   }
 
+  /**
+   * 归档：所有阅读点类型统一写入 done，并记入当日完成进度（显示为已完成）。
+   * 是否从列表隐藏由「隐藏已归档」开关控制，而不是硬删除记录。
+   */
+  async function markMaterialArchivedAsCompleted(
+    material: ScheduleItem,
+    updatedBlock: IRBlockV4,
+    deckId: string
+  ): Promise<void> {
+    const pinnedKey = formatDateKey(selectedDate);
+    const affectedDateKeys = Array.from(
+      new Set(
+        [
+          pinnedKey,
+          ...collectScheduleItemDateKeys(material.id, materialsByDate, pinnedByDate),
+        ]
+          .map((key) => String(key || '').trim())
+          .filter(Boolean)
+      )
+    );
+
+    try {
+      const storage = await getStorage();
+      await storage.addCalendarCompletion(pinnedKey, material.id);
+    } catch (error) {
+      logger.warn('[IRCalendarSidebar] Failed to persist archive calendar completion', error);
+    }
+
+    applySchedulingOptimisticUi({
+      target: material,
+      pinnedKey,
+      updatedBlock,
+      deckId,
+    });
+
+    clearSelectedDateHydrationCompletedKeys(affectedDateKeys);
+    getCalendarQueryService().invalidate();
+    getSharedIRProjectionRuntime(plugin.app).markStale();
+
+    await recomputeAndRefreshSidebar('archive_block', {
+      forceRecompute: true,
+      priorityDateKeys: affectedDateKeys,
+      deckIds: deckId ? [deckId] : undefined,
+    });
+    await ensureDoneItemsVisibleForDate(pinnedKey);
+  }
+
   async function suspendMaterial(material: ScheduleItem) {
     try {
       const scheduler = await getV4SchedulerService();
@@ -5534,11 +5573,11 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
       const scheduler = await getV4SchedulerService();
       const block = await resolveScheduleItemToBlockV4(material);
       const deckId = await resolveDeckIdForScheduleItem(material);
-      await scheduler.archiveBlockWithPreviewV4(block, deckId);
+      const { block: updatedBlock } = await scheduler.archiveBlockWithPreviewV4(block, deckId);
       new Notice(t('irSidebar.notices.archived'));
       closePriorityMenu();
       closeSchedulingMenu();
-      await evictInactiveMaterialFromSidebar(material, 'archive_block', deckId);
+      await markMaterialArchivedAsCompleted(material, updatedBlock, deckId);
     } catch (error) {
       logger.error('[IRCalendarSidebar] Recovered error message.', error);
       new Notice(t('irSidebar.notices.archiveFailed'));
@@ -5585,6 +5624,9 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   }
 
   function enterBatchSelectionMode(anchor?: ScheduleItem): void {
+    if (!ensurePremiumFeature(PREMIUM_FEATURES.BATCH_OPERATIONS)) {
+      return;
+    }
     if (isPastCalendarDate(selectedDate, today)) {
       new Notice(t('irSidebar.calendar.historyReadOnlyNotice'));
       return;
@@ -5846,6 +5888,13 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
 
       const pointWriteService = await getPointWriteService();
       const target = resolveScheduleItemWriteTarget(material);
+      const affectedDateKeys = Array.from(
+        new Set(
+          [formatDateKey(selectedDate), ...collectScheduleItemDateKeys(material.id, materialsByDate, pinnedByDate)]
+            .map((key) => String(key || '').trim())
+            .filter(Boolean)
+        )
+      );
       const removed = await pointWriteService.deletePoint({
         id: target.id,
         kind: target.kind
@@ -5856,13 +5905,6 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
 
       await removeLocalMaterialReferences(material.id);
 
-      const affectedDateKeys = Array.from(
-        new Set(
-          [formatDateKey(selectedDate), ...collectScheduleItemDateKeys(material.id, materialsByDate, pinnedByDate)]
-            .map((key) => String(key || '').trim())
-            .filter(Boolean)
-        )
-      );
       clearSelectedDateHydrationCompletedKeys(affectedDateKeys);
       getCalendarQueryService().invalidate();
       getSharedIRProjectionRuntime(plugin.app).markStale();
@@ -5870,9 +5912,12 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
       new Notice(t('irSidebar.notices.removed'));
       closePriorityMenu();
       closeSchedulingMenu();
-      await recomputeAndRefreshSidebar('ui_refresh', {
+      // Local list already updated; do not block UI on full recompute.
+      void recomputeAndRefreshSidebar('ui_refresh', {
         forceRecompute: true,
         priorityDateKeys: affectedDateKeys,
+      }).catch((error) => {
+        logger.error('[IRCalendarSidebar] Sidebar refresh after remove failed.', error);
       });
     } catch (error) {
       logger.error('[IRCalendarSidebar] Recovered error message.', error);
@@ -6340,7 +6385,10 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   }
 
   onDestroy(() => {
-    clearTimerTicker();
+    if (searchFilterDebounceTimer !== null) {
+      window.clearTimeout(searchFilterDebounceTimer);
+      searchFilterDebounceTimer = null;
+    }
     closeBlockInfoModal();
     closeReminderModal();
     closeContinueReadingSuggestionsModal('refresh');
@@ -6354,9 +6402,6 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   });
 
   function openAnalyticsModal() {
-    if (!ensurePremiumFeature(PREMIUM_FEATURES.ANALYTICS_VIEW)) {
-      return;
-    }
     analyticsModalInstance?.close();
     analyticsModalInstance = new IRAnalyticsModalObsidian(plugin.app, {
       plugin,
@@ -6488,15 +6533,11 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     const collectedIds = new Set<string>([material.id]);
     const siblings: ScheduleItem[] = [];
 
-
-    for (const [_dateKey, items] of materialsByDate) {
-      for (const item of items) {
-        if (collectedIds.has(item.id)) continue;
-        if (item.sourceFile !== sourceFile) continue;
-        if (!matchesActiveDeckFilter(item)) continue;
-        collectedIds.add(item.id);
-        siblings.push(item);
-      }
+    for (const item of scheduleItemsBySourceFile.get(sourceFile) || []) {
+      if (collectedIds.has(item.id)) continue;
+      if (!matchesActiveDeckFilter(item)) continue;
+      collectedIds.add(item.id);
+      siblings.push(item);
     }
 
 
@@ -7146,31 +7187,48 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
 
       menu.addSeparator();
 
-      menu.addItem((item) => {
-        item
-          .setTitle(t('irSidebar.menu.batchOperations'))
-          .setIcon('copy-check');
-        const batchSubmenu = item.setSubmenu();
-        void populateReadingPointBatchSubmenu(batchSubmenu, {
-          app: plugin.app,
-          targets: resolveBatchOperationTargets(material),
-          batchService: getReadingPointBatchService(),
-          onApplied: applyBatchOperationResult,
-          onEnterBatchMode: batchSelectionMode
-            ? undefined
-            : () => {
-                enterBatchSelectionMode(material);
-              },
-          onSelectAllVisible: () => {
-            selectAllDisplayedMaterials();
-          },
-          onClearSelection: batchSelectedIds.size > 0
-            ? () => {
-                clearBatchSelection();
-              }
-            : undefined
+      if (shouldShowPremiumFeatureEntry(PREMIUM_FEATURES.BATCH_OPERATIONS)) {
+        menu.addItem((item) => {
+          if (!canUsePremiumFeature(PREMIUM_FEATURES.BATCH_OPERATIONS)) {
+            item
+              .setTitle(
+                premiumMenuTitle(
+                  t('irSidebar.menu.batchOperations'),
+                  PREMIUM_FEATURES.BATCH_OPERATIONS,
+                ),
+              )
+              .setIcon('copy-check')
+              .onClick(() => {
+                ensurePremiumFeature(PREMIUM_FEATURES.BATCH_OPERATIONS);
+              });
+            return;
+          }
+
+          item
+            .setTitle(t('irSidebar.menu.batchOperations'))
+            .setIcon('copy-check');
+          const batchSubmenu = item.setSubmenu();
+          void populateReadingPointBatchSubmenu(batchSubmenu, {
+            app: plugin.app,
+            targets: resolveBatchOperationTargets(material),
+            batchService: getReadingPointBatchService(),
+            onApplied: applyBatchOperationResult,
+            onEnterBatchMode: batchSelectionMode
+              ? undefined
+              : () => {
+                  enterBatchSelectionMode(material);
+                },
+            onSelectAllVisible: () => {
+              selectAllDisplayedMaterials();
+            },
+            onClearSelection: batchSelectedIds.size > 0
+              ? () => {
+                  clearBatchSelection();
+                }
+              : undefined
+          });
         });
-      });
+      }
 
       menu.addItem((item) => {
         item
@@ -7221,32 +7279,81 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
           .setIcon('settings');
         const sub = (item as any).setSubmenu();
 
-        sub.addItem((subItem: any) => {
-          subItem
-            .setTitle(t('irSidebar.menu.continuousReading'))
-            .setChecked(continuousReadingEnabled)
-            .onClick(() => {
-              void setContinuousReadingEnabled(!continuousReadingEnabled);
-            });
-        });
+        if (shouldShowPremiumFeatureEntry(PREMIUM_FEATURES.CONTINUOUS_READING)) {
+          sub.addItem((subItem: any) => {
+            const unlocked = canUsePremiumFeature(PREMIUM_FEATURES.CONTINUOUS_READING);
+            subItem
+              .setTitle(
+                premiumMenuTitle(
+                  t('irSidebar.menu.continuousReading'),
+                  PREMIUM_FEATURES.CONTINUOUS_READING,
+                ),
+              )
+              .setChecked(unlocked && continuousReadingEnabled)
+              .onClick(() => {
+                if (!ensurePremiumFeature(PREMIUM_FEATURES.CONTINUOUS_READING)) {
+                  return;
+                }
+                void setContinuousReadingEnabled(!continuousReadingEnabled);
+              });
+          });
+        }
 
-        sub.addItem((subItem: any) => {
-          subItem
-            .setTitle(t('irSidebar.menu.showRealtimePreview'))
-            .setChecked(showSchedulingPreview)
-            .onClick(() => {
-              void setShowSchedulingPreviewEnabled(!showSchedulingPreview);
-            });
-        });
+        if (shouldShowPremiumFeatureEntry(PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS)) {
+          sub.addItem((subItem: any) => {
+            const unlocked = canUsePremiumFeature(PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS);
+            subItem
+              .setTitle(
+                premiumMenuTitle(
+                  t('irSidebar.menu.showRealtimePreview'),
+                  PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS,
+                ),
+              )
+              .setChecked(unlocked && showSchedulingPreview)
+              .onClick(() => {
+                if (!ensurePremiumFeature(PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS)) {
+                  return;
+                }
+                void setShowSchedulingPreviewEnabled(!showSchedulingPreview);
+              });
+          });
 
-        sub.addItem((subItem: any) => {
-          subItem
-            .setTitle(t('irSidebar.menu.showReadingPointTypeLabels'))
-            .setChecked(showReadingPointTypeLabels)
-            .onClick(() => {
-              void setShowReadingPointTypeLabelsEnabled(!showReadingPointTypeLabels);
-            });
-        });
+          sub.addItem((subItem: any) => {
+            const unlocked = canUsePremiumFeature(PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS);
+            subItem
+              .setTitle(
+                premiumMenuTitle(
+                  t('irSidebar.menu.showReadingPointTypeLabels'),
+                  PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS,
+                ),
+              )
+              .setChecked(unlocked && showReadingPointTypeLabels)
+              .onClick(() => {
+                if (!ensurePremiumFeature(PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS)) {
+                  return;
+                }
+                void setShowReadingPointTypeLabelsEnabled(!showReadingPointTypeLabels);
+              });
+          });
+
+          sub.addItem((subItem: any) => {
+            const unlocked = canUsePremiumFeature(PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS);
+            subItem
+              .setTitle(
+                premiumMenuTitle(
+                  t('irSidebar.menu.hideTodayCompletedReadingPoints'),
+                  PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS,
+                ),
+              )
+              .setChecked(unlocked && hideTodayCompletedReadingPoints)
+              .onClick(() => {
+                if (!ensurePremiumFeature(PREMIUM_FEATURES.CALENDAR_LIST_OPTIONS)) {
+                  return;
+                }
+                void setHideTodayCompletedReadingPointsEnabled(!hideTodayCompletedReadingPoints);
+              });
+          });
+        }
 
         sub.addItem((subItem: any) => {
           subItem
@@ -7259,10 +7366,10 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
 
         sub.addItem((subItem: any) => {
           subItem
-            .setTitle(t('irSidebar.menu.hideTodayCompletedReadingPoints'))
-            .setChecked(hideTodayCompletedReadingPoints)
+            .setTitle(t('irSidebar.menu.hideArchivedReadingPoints'))
+            .setChecked(hideArchivedReadingPoints)
             .onClick(() => {
-              void setHideTodayCompletedReadingPointsEnabled(!hideTodayCompletedReadingPoints);
+              void setHideArchivedReadingPointsEnabled(!hideArchivedReadingPoints);
             });
         });
 
@@ -7493,6 +7600,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
       deckId,
       intervalDays,
       scheduleStatus,
+      doneReason: updatedBlock.doneReason,
       nextRepDate,
       nextReviewDate: nextRepDate > 0 ? new Date(nextRepDate) : null,
       manualSchedulePinnedDateKey: updatedBlock.meta?.manualSchedulePinnedDateKey,
@@ -7749,12 +7857,16 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
         nextRepDate,
         pinnedKey
       );
-      void scheduleDebouncedRecomputeAndBroadcastIRData(plugin.app, isPostpone ? 'postpone_block' : 'complete_block', {
-        deckIds: deckId ? [deckId] : undefined,
-        priorityDateKeys,
-        l1PatchedDateKeys: [pinnedKey],
-        leanSchedule: true,
-      });
+      void scheduleDebouncedRecomputeAndBroadcastIRData(
+        plugin.app,
+        isPostpone ? 'postpone_block' : 'schedule_menu',
+        {
+          deckIds: deckId ? [deckId] : undefined,
+          priorityDateKeys,
+          l1PatchedDateKeys: [pinnedKey],
+          leanSchedule: true,
+        },
+      );
 
       if (shouldPauseTargetTimer) {
         const paused = await pauseActiveReadingTimer(isPostpone ? 'skipped' : 'completed', target.id);
@@ -7887,9 +7999,6 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
             source: loadResult.projectionHydrate.source,
           });
         }
-        if (!hasHydratedCalendarData && loadResult.projectionHydrate) {
-          markCalendarColdStartResolved();
-        }
 
         if (loadResult.tier0) {
           setCalendarLoadStage('tier0_cache', 28);
@@ -7900,6 +8009,18 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
             requestId,
             dateCount: loadResult.tier0.result.materialsByDate.size,
           });
+        }
+
+        // 壳路径返回后立即解除「恢复日历缓存」阻塞（后台 verify/reconcile 不再钉住首屏）。
+        if (
+          !hasHydratedCalendarData &&
+          (loadResult.projectionHydrate ||
+            loadResult.tier0 ||
+            (loadResult.monthHeatmap && loadResult.monthHeatmap.size > 0) ||
+            loadResult.phase === 'shell_only' ||
+            loadResult.phase === 'tier0')
+        ) {
+          markCalendarColdStartResolved();
         }
 
         if (loadResult.fullQuery) {
@@ -7937,13 +8058,25 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
             phase: loadResult.phase,
           });
         } else if (loadResult.phase === 'empty' && !hasHydratedCalendarData) {
-          markRecoverableErrorPhase();
+          markCalendarColdStartResolved();
+          setCalendarDataPhase('degraded');
+          scheduleBackgroundCalendarReconcile(
+            priorityDateKeys,
+            deckIds,
+            'empty-shell-reconcile',
+            true
+          );
           recordCalendarLoadMetric('fast_path_timeout', loadStartedAt, { requestId });
           return;
         }
 
         markWarmReadyPhase();
-        if (arePriorityDatesLoadSatisfied(priorityDateKeys)) {
+        if (
+          arePriorityDatesLoadSatisfied(priorityDateKeys) ||
+          loadResult.phase === 'shell_only' ||
+          loadResult.phase === 'tier0' ||
+          loadResult.phase === 'empty'
+        ) {
           scheduleBackgroundCalendarReconcile(
             loadResult.scheduleReconcile.priorityDateKeys,
             loadResult.scheduleReconcile.deckIds,
@@ -8075,8 +8208,17 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
         }
 
         if (detail?.reason === 'change_priority') {
+          // External writers (e.g. paragraph workbench) may only know today /
+          // nextRepDate. Merge with every currently loaded day so the open
+          // materials list always re-reads priority from the workspace snapshot.
           const priorityDateKeys = Array.from(
-            new Set((detail.priorityDateKeys || []).map((key) => String(key || '').trim()).filter(Boolean))
+            new Set([
+              ...(detail.priorityDateKeys || []),
+              ...materialsByDate.keys(),
+              ...pinnedByDate.keys(),
+            ]
+              .map((key) => String(key || '').trim())
+              .filter(Boolean))
           );
           if (priorityDateKeys.length > 0) {
             ({ materialsByDate, pinnedByDate } = await syncScheduleMapsPrioritiesFromWorkspace(
@@ -8096,6 +8238,9 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
         }
 
         if (isProjectionPrimaryDataUpdate(detail)) {
+          // External writers (paragraph workbench) mark session completion in
+          // calendar-progress; reload so materials list `processed` state matches.
+          void loadCalendarProgress();
           if (generatedAt > 0) {
             lastLocallyHandledBroadcastGeneratedAt = Math.max(
               lastLocallyHandledBroadcastGeneratedAt,
@@ -8114,6 +8259,8 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
         }
 
         await refreshSidebarAfterDataUpdate({
+          // 删专题/导入等全量失效：禁止 priority 快路径 + protectAgainstShrink 留下幽灵阅读点。
+          forceRecompute: isFullInvalidationRecomputeReason(detail?.reason),
           priorityDateKeys: detail?.priorityDateKeys,
           deckIds: detail?.deckIds,
         });
@@ -8237,6 +8384,36 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
 
 
   let monthDays = $derived(getCalendarDisplayDays(getMonthDays(currentDate.getFullYear(), currentDate.getMonth())));
+  let calendarDayVisualStateByKey = $derived.by(() => {
+    const map = new Map<string, IRCalendarDayVisualState>();
+    for (const { date } of monthDays) {
+      const state = computeCalendarDayVisualState(date);
+      map.set(state.key, state);
+    }
+    return map;
+  });
+  function getCalendarDayVisualState(date: Date): IRCalendarDayVisualState {
+    const key = formatDateKey(date);
+    return calendarDayVisualStateByKey.get(key) ?? computeCalendarDayVisualState(date);
+  }
+  let scheduleItemsBySourceFile = $derived.by(() => {
+    const map = new Map<string, ScheduleItem[]>();
+    for (const items of materialsByDate.values()) {
+      for (const item of items) {
+        const sourceFile = String(item.sourceFile || '').trim();
+        if (!sourceFile) {
+          continue;
+        }
+        const list = map.get(sourceFile);
+        if (list) {
+          list.push(item);
+        } else {
+          map.set(sourceFile, [item]);
+        }
+      }
+    }
+    return map;
+  });
   let weekdayLabels = $derived(IR_CALENDAR_WEEKDAY_KEYS.map((key) => ({
     key,
     label: t(`irSidebar.controls.${key}`),
@@ -8246,27 +8423,37 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   let selectedMaterials = $derived(getSelectedMaterials());
   let searchableScheduleEntries = $derived(getSearchableScheduleEntries());
   let hasActiveSearch = $derived(Boolean(parsedSearchQuery?.raw.trim()));
-  let searchMatchedEntries = $derived(getMatchedSearchEntries());
+  let searchMatchedEntries = $derived(collectMatchedSearchEntries({
+    searchableEntries: searchableScheduleEntries,
+    parsedSearchQuery,
+    matchesActiveTagFilter,
+    searchContext: calendarSearchContext
+  }));
   let displayedMaterials = $derived.by(() => {
+    const hideTodayCompleted = isHideTodayCompletedEffectivelyEnabled();
     if (hasActiveSearch) {
-      if (!hideTodayCompletedReadingPoints) {
-        return searchMatchedEntries.map((entry) => entry.item);
-      }
       const todayKey = formatDateKey(today);
       const completedToday = new Set(calendarProgressByDate[todayKey] || []);
-      if (completedToday.size === 0) {
-        return searchMatchedEntries.map((entry) => entry.item);
-      }
       return searchMatchedEntries
-        .filter((entry) => entry.dateKey !== todayKey || !completedToday.has(entry.item.id))
+        .filter((entry) =>
+          !shouldHideReadingListItem(entry.item, {
+            hideArchived: hideArchivedReadingPoints,
+            hideSessionCompleted: hideTodayCompleted && entry.dateKey === todayKey,
+            sessionCompletedIds: completedToday,
+          })
+        )
         .map((entry) => entry.item);
     }
 
-    if (hideTodayCompletedReadingPoints && isSameDay(selectedDate, today)) {
-      return selectedMaterials.filter((material) => !processedChunkIds.has(material.id));
-    }
-
-    return selectedMaterials;
+    return selectedMaterials.filter(
+      (material) =>
+        !shouldHideReadingListItem(material, {
+          hideArchived: hideArchivedReadingPoints,
+          hideSessionCompleted:
+            hideTodayCompleted && isSameDay(selectedDate, today),
+          sessionCompletedIds: processedChunkIds,
+        })
+    );
   });
   let recentSpreadCount = $state(0);
 
@@ -8380,15 +8567,10 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     ).sort((left, right) => left.localeCompare(right, 'zh-CN'))
   );
   let searchAvailableYamlKeys = $derived.by(() => {
-    const keys = new Set<string>();
-    for (const entry of searchableScheduleEntries) {
-      for (const key of Object.keys(getScheduleItemFrontmatter(entry.item))) {
-        if (key) {
-          keys.add(key);
-        }
-      }
+    if (!showSearchPanel) {
+      return [] as string[];
     }
-    return Array.from(keys).sort((left, right) => left.localeCompare(right, 'zh-CN'));
+    return collectSearchAvailableYamlKeys(searchableScheduleEntries, calendarSearchContext);
   });
   let hasContinueReadingSuggestionOffer = $derived(shouldOfferContinueReadingSuggestions());
   let showCalendarTools = $derived(
@@ -8404,15 +8586,24 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     const dateKey = formatDateKey(selectedDate);
     const heatmapCount = calendarDayCountsByDate.get(dateKey) ?? 0;
     const scheduledCount = getScheduledCountForDateKey(dateKey);
+    const deckFiltered = Boolean(getActiveDeckFilterId());
+    const visibleCount = countVisibleMaterialsForDate(dateKey);
+    // 专题 + 已有全日队列：期望值=当前专题可见数，绝不用全库热力抬高 preparing。
+    const expectedMaterialSignal =
+      deckFiltered && materialsByDate.has(dateKey)
+        ? visibleCount
+        : Math.max(heatmapCount, scheduledCount);
     return shouldShowSelectedDateMaterialsPending({
       isPastDate: isSelectedDatePast,
       hasActiveSearch,
       materialsEmpty: unfilteredSelectedMaterials.length === 0,
       loadSatisfied: isPriorityDateLoadSatisfied(dateKey),
-      reconcilePending: priorityDatesReconcilePending,
+      // 专题下若可见期望为 0，即使后台 reconcile 也不挡列表。
+      reconcilePending:
+        priorityDatesReconcilePending &&
+        (!deckFiltered || expectedMaterialSignal > 0),
       isColdStartBlocking: calendarDataPhase === 'cold_start_blocking',
-      // 热力与可见计数取大：列表子集时 scheduledCount 会偏小，仍靠 kick hydrate，不靠阻塞 spinner。
-      expectedMaterialSignal: Math.max(heatmapCount, scheduledCount),
+      expectedMaterialSignal,
     });
   });
   let showTodayAllDoneHeaderChip = $derived(
@@ -8442,7 +8633,8 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
       displayedCount: displayedMaterials.length,
       unfilteredCount: unfilteredSelectedMaterials.length,
       activeTagFilter: activeReadingTagFilter,
-      hideTodayCompleted: hideTodayCompletedReadingPoints,
+      hideTodayCompleted: isHideTodayCompletedEffectivelyEnabled(),
+      hideArchived: hideArchivedReadingPoints,
       isToday: isSameDay(selectedDate, today),
     })
   );
@@ -8476,11 +8668,15 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     return Date.now() - calendarLoadStageUpdatedAt > 12_000;
   });
   let selectedDateTagOptions = $derived(getSelectedDateTagOptions());
+  let materialListWindowKey = $derived(
+    `${formatDateKey(selectedDate)}:${parsedSearchQuery?.raw ?? ''}:${activeReadingTagFilter}`
+  );
   let materialListProps = $derived({
     displayedMaterials,
     hasActiveSearch,
     displayedMaterialDateKeys,
-    continuousReadingEnabled,
+    listWindowKey: materialListWindowKey,
+    continuousReadingEnabled: isContinuousReadingEffectivelyEnabled(),
     expandedMaterialIds,
     loadingSiblings,
     siblingCache,
@@ -8505,12 +8701,9 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     getAssociatedNoteActionLabel,
     getAssociatedNoteActionTooltip,
     handleAssociatedNoteClick,
-    isTimerRunningForBlock,
-    getDisplayedTimerSeconds,
-    getReadingTimerButtonTitle,
+    activeReadingTimer,
+    timerTotalsByBlockId,
     toggleReadingTimer,
-    formatCompactTimerDuration,
-    formatTimerDuration,
     formatSiblingDueDate,
     batchSelectionMode,
     isBatchSelected,
@@ -8570,8 +8763,10 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
       expandedMaterialIds,
       siblingCache
     );
-    // Track item identity so path updates / list changes re-run the scan.
-    void items.map((item) => `${item.id}:${item.sourceFile || ''}`).join('|');
+    for (const item of items) {
+      void item.id;
+      void item.sourceFile;
+    }
 
     if (!enabled) {
       missingSourcePointIds = new Set();
@@ -8593,17 +8788,20 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   });
 </script>
 
+<!--
+  Body only (month + list). Toolbar is portaled onto leafContentEl as
+  .workspace-leaf-content > .nav-header — same contract as file-explorer so
+  Obsidian phone/theme CSS owns bottom/top placement. Reading list is the
+  overflow-y scrollport (min-height:0).
+-->
 <div
   class="ir-calendar-sidebar"
-  class:has-background-wall={Boolean(calendarBackgroundWallImageUrl)}
   class:batch-selection-mode={batchSelectionMode}
-  style={`--calendar-background-wall-fade-ratio: ${Number(calendarBackgroundWallFadePercent) / 100};`}
   bind:this={calendarSidebarEl}
 >
-  <IRCalendarBackgroundWall imageUrl={calendarBackgroundWallImageUrl || ''} />
-  <!-- Incremental reading calendar sidebar -->
   <IRCalendarTopToolbar
     {t}
+    {leafContentEl}
     {showTodayAllDoneHeaderChip}
     {showDayLoadInfoButton}
     {selectedDayLoadStats}
@@ -8621,8 +8819,9 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     {t}
     {monthNumber}
     {monthYear}
-    activeDeckFilterName={getActiveDeckFilterName()}
-    {sourceFilePath}
+    topicFilterLabel={getTopicFilterLabel()}
+    showTopicFilter={shouldShowTopicFilterChip()}
+    sourceFilePath={focusedSourceFilePath}
     {showCalendarTools}
     {hasContinueReadingSuggestionOffer}
     {calendarDataPhase}
@@ -8631,6 +8830,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     onNextMonth={nextMonth}
     onGoToToday={goToToday}
     onOpenContinueReadingSuggestions={() => { void openContinueReadingSuggestionsModal(true); }}
+    onOpenTopicFilterMenu={showTopicFilterMenu}
   />
 
   {#if showSearchPanel}
@@ -8660,8 +8860,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     {today}
     {selectedDate}
     {isSameDay}
-    {getHeatLevel}
-    {getHeatDots}
+    {getDayTypeDots}
     {getCalendarDayVisualState}
     {getCalendarDayCellTitle}
     onSelectDay={selectDay}
@@ -8688,12 +8887,16 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
     onShowCompletedReadingPoints={() => {
       void setHideTodayCompletedReadingPointsEnabled(false);
     }}
+    onShowArchivedReadingPoints={() => {
+      void setHideArchivedReadingPointsEnabled(false);
+    }}
   />
 
   {#if activeReadingTimer}
     <IRCalendarFooterTimerBar
       timerLabel={getActiveReadingTimerLabel()}
-      timerDurationLabel={formatTimerDuration(getDisplayedTimerSeconds(activeReadingTimer.blockId))}
+      startedAtMs={activeReadingTimer.startedAtMs}
+      baseSeconds={activeReadingTimer.baseSeconds}
       onPause={() => void pauseActiveReadingTimer('manual')}
     />
   {/if}
@@ -8737,7 +8940,7 @@ import { getSharedIRScheduleImpactPreviewCoordinator } from '../../services/incr
   bind:schedulingPreviewFocusAction
   {schedulingMenuPreviewState}
   {schedulingPreviewByAction}
-  {showSchedulingPreview}
+  showSchedulingPreview={isSchedulingPreviewEffectivelyEnabled()}
   {t}
   onClose={closeSchedulingMenu}
   onActivateAction={activateSchedulingMenuAction}

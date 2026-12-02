@@ -1,0 +1,1082 @@
+/**
+ * Premium feature gate + catalogue popover — body-portaled overlay.
+ * Keep styles here (not Svelte scoped): portal leaves the component tree.
+ */
+
+.weave-ir-premium-feature-popover-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: calc(var(--ir-z-popover, var(--layer-popover, 300)) + 48);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	overscroll-behavior: contain;
+	padding: 28px 20px;
+	box-sizing: border-box;
+	pointer-events: auto;
+	background: color-mix(in srgb, var(--background-modifier-cover, #000) 42%, transparent);
+	backdrop-filter: blur(6px);
+	-webkit-backdrop-filter: blur(6px);
+}
+
+.weave-ir-premium-feature-popover.weave-ir-license-gate {
+	--ir-premium-prompt-gap-sm: 0.35rem;
+	--ir-premium-prompt-gap-md: 0.75rem;
+	--ir-premium-prompt-gap-lg: 1rem;
+	--ir-gate-ink: var(--text-normal);
+	--ir-gate-muted: var(--text-muted);
+	--ir-gate-faint: var(--text-faint, var(--text-muted));
+	--ir-gate-line: var(--background-modifier-border);
+	--ir-gate-surface: var(--background-primary);
+	--ir-gate-serif: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "SimSun", Georgia, serif;
+	width: min(400px, calc(100vw - 40px));
+	max-width: 100%;
+	max-height: calc(100vh - 56px);
+	margin: 0;
+	overflow-x: hidden;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	-webkit-overflow-scrolling: touch;
+	display: flex;
+	flex-direction: column;
+	border-radius: 28px;
+	/* 扁平：仅 1px 描边，无凸起/内阴影 */
+	border: 1px solid var(--ir-gate-line);
+	background: var(--ir-gate-surface);
+	box-shadow: 0 18px 48px color-mix(in srgb, #000 12%, transparent);
+	position: relative;
+	padding: 36px 32px 28px;
+	box-sizing: border-box;
+	isolation: isolate;
+}
+
+/* 兼容旧选择器（对比页内容区仍挂在同一节点） */
+.weave-ir-premium-feature-popover {
+	--ir-premium-prompt-gap-sm: 0.35rem;
+	--ir-premium-prompt-gap-md: 0.75rem;
+	--ir-premium-prompt-gap-lg: 1rem;
+}
+
+.weave-ir-premium-feature-popover.weave-ir-license-gate--compare {
+	width: min(860px, calc(100vw - 40px));
+	padding: 0;
+	align-items: stretch;
+}
+
+/* —— Gate brand —— */
+.weave-ir-license-gate__close,
+.weave-ir-license-gate__close:hover,
+.weave-ir-license-gate__close:focus,
+.weave-ir-license-gate__close:active {
+	appearance: none;
+	-webkit-appearance: none;
+	position: absolute;
+	top: 14px;
+	right: 14px;
+	z-index: 2;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 2rem;
+	height: 2rem;
+	margin: 0;
+	padding: 0;
+	border: none;
+	border-radius: var(--clickable-icon-radius, 999px);
+	background: transparent;
+	box-shadow: none;
+	color: var(--ir-gate-faint);
+	cursor: pointer;
+	flex-shrink: 0;
+}
+
+.weave-ir-license-gate__close:hover,
+.weave-ir-license-gate__close:focus-visible {
+	background: var(--background-modifier-hover);
+	color: var(--ir-gate-ink);
+}
+
+.weave-ir-license-gate--compare .weave-ir-license-gate__close {
+	top: 10px;
+	right: 10px;
+}
+
+.weave-ir-license-gate__brand {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	text-align: left;
+	margin: 0 0 28px;
+	padding-right: 1.5rem;
+}
+
+.weave-ir-license-gate__eyebrow {
+	margin: 0 0 10px;
+	font-size: 11px;
+	font-weight: 500;
+	letter-spacing: 0.18em;
+	text-transform: uppercase;
+	color: var(--ir-gate-faint);
+	line-height: 1.2;
+}
+
+.weave-ir-license-gate__title {
+	margin: 0;
+	font-family: var(--ir-gate-serif);
+	font-size: 2rem;
+	font-weight: 700;
+	letter-spacing: -0.02em;
+	color: var(--ir-gate-ink);
+	line-height: 1.2;
+}
+
+.weave-ir-license-gate__subtitle {
+	margin: 10px 0 0;
+	font-size: var(--font-ui-small, 0.9rem);
+	color: var(--ir-gate-muted);
+	line-height: 1.5;
+}
+
+.weave-ir-license-gate__missing-plugin {
+	margin: 0 0 12px;
+	padding: 12px;
+	border-radius: 10px;
+	background: var(--background-secondary);
+	color: var(--ir-gate-muted);
+	font-size: var(--font-ui-smaller, 0.85rem);
+	text-align: center;
+}
+
+.weave-ir-license-gate__secondary {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 10px 12px;
+	margin-top: 14px;
+}
+
+.weave-ir-license-gate__secondary > .weave-ir-license-gate__btn--ghost {
+	flex: 0 1 auto;
+}
+
+.weave-ir-license-purchase-community-promo-modal__body {
+	margin: 0 0 var(--size-4-3, 0.75rem);
+	font-size: var(--font-ui-small, 0.95rem);
+	line-height: 1.65;
+	color: var(--text-muted);
+	white-space: pre-wrap;
+}
+
+.weave-ir-premium-feature-popover.weave-ir-license-gate
+	button.clickable-icon.ir-license-purchase-link.weave-ir-license-gate__buy-link,
+.weave-ir-premium-feature-popover.weave-ir-license-gate
+	button.clickable-icon.ir-license-purchase-link.weave-ir-license-gate__buy-link:hover,
+.weave-ir-premium-feature-popover.weave-ir-license-gate
+	button.clickable-icon.ir-license-purchase-link.weave-ir-license-gate__buy-link:focus,
+.weave-ir-premium-feature-popover.weave-ir-license-gate
+	button.clickable-icon.ir-license-purchase-link.weave-ir-license-gate__buy-link:active,
+.weave-ir-premium-feature-popover.weave-ir-license-gate
+	button.clickable-icon.ir-license-purchase-link.weave-ir-license-gate__buy-link:focus-visible {
+	appearance: none;
+	-webkit-appearance: none;
+	max-width: 100%;
+	min-height: 0;
+	height: auto;
+	margin: 0;
+	padding: 0;
+	border: none;
+	border-width: 0;
+	border-radius: 0;
+	background: transparent;
+	background-color: transparent;
+	box-shadow: none;
+	font-size: var(--font-ui-smaller, 0.85rem);
+	font-weight: 500;
+	line-height: 1.4;
+	color: var(--ir-gate-ink);
+	white-space: nowrap;
+	opacity: 1;
+	text-decoration: none;
+}
+
+.weave-ir-premium-feature-popover.weave-ir-license-gate
+	button.clickable-icon.ir-license-purchase-link.weave-ir-license-gate__buy-link:hover,
+.weave-ir-premium-feature-popover.weave-ir-license-gate
+	button.clickable-icon.ir-license-purchase-link.weave-ir-license-gate__buy-link:focus-visible {
+	opacity: 0.7;
+}
+
+.weave-ir-license-gate__assurance {
+	margin: 22px 0 0;
+	padding: 0;
+	border: none;
+	font-size: 12px;
+	color: var(--ir-gate-faint);
+	line-height: 1.45;
+	text-align: center;
+}
+
+.weave-ir-license-gate__thanks {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+	padding-top: 8px;
+}
+
+.weave-ir-license-gate__thanks .weave-ir-license-gate__eyebrow {
+	align-self: flex-start;
+	margin-bottom: 28px;
+}
+
+.weave-ir-license-gate__thanks-icon {
+	width: 56px;
+	height: 56px;
+	margin: 0 0 18px;
+	border-radius: 50%;
+	border: 1.5px solid var(--ir-gate-ink);
+	display: grid;
+	place-items: center;
+	color: var(--ir-gate-ink);
+	background: transparent;
+	box-shadow: none;
+}
+
+.weave-ir-license-gate__thanks-icon .svg-icon,
+.weave-ir-license-gate__thanks-icon svg {
+	width: 24px;
+	height: 24px;
+}
+
+.weave-ir-license-gate__title--center,
+.weave-ir-license-gate__subtitle--center {
+	text-align: center;
+	width: 100%;
+}
+
+.weave-ir-license-gate__thanks-meta {
+	margin: 14px 0 28px;
+	font-size: var(--font-ui-smaller, 0.85rem);
+	color: var(--ir-gate-faint);
+	line-height: 1.45;
+}
+
+.weave-ir-license-gate__thanks-attribution {
+	margin: 10px 0 0;
+	font-size: var(--font-ui-smaller, 0.85rem);
+	color: var(--ir-gate-muted);
+	line-height: 1.45;
+}
+
+.weave-ir-license-gate__thanks-attribution--success {
+	margin: 0 0 14px;
+	text-align: left;
+}
+
+/* —— Success receipt —— */
+.weave-ir-license-gate__success {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	padding-top: 8px;
+}
+
+.weave-ir-license-gate__success .weave-ir-license-gate__eyebrow {
+	margin-bottom: 20px;
+}
+
+.weave-ir-license-gate__success-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 14px;
+	margin-bottom: 18px;
+}
+
+.weave-ir-license-gate__thanks-icon--inline {
+	width: 40px;
+	height: 40px;
+	margin: 0;
+	flex: 0 0 auto;
+}
+
+.weave-ir-license-gate__thanks-icon--inline .svg-icon,
+.weave-ir-license-gate__thanks-icon--inline svg {
+	width: 18px;
+	height: 18px;
+}
+
+.weave-ir-license-gate__success-head-copy {
+	min-width: 0;
+	flex: 1 1 auto;
+}
+
+.weave-ir-license-gate__success-head-copy .weave-ir-license-gate__title {
+	margin: 0 0 4px;
+	text-align: left;
+}
+
+.weave-ir-license-gate__success-head-copy .weave-ir-license-gate__subtitle {
+	margin: 0;
+	text-align: left;
+}
+
+.weave-ir-license-gate__receipt {
+	display: flex;
+	flex-direction: column;
+	margin: 0 0 20px;
+	padding: 4px 16px;
+	border-radius: 12px;
+	background: var(--background-secondary, color-mix(in srgb, var(--ir-gate-ink) 4%, transparent));
+	border: 1px solid var(--ir-gate-line);
+}
+
+.weave-ir-license-gate__receipt-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px 0;
+	border-bottom: 1px solid var(--ir-gate-line);
+}
+
+.weave-ir-license-gate__receipt-row:last-child {
+	border-bottom: none;
+}
+
+.weave-ir-license-gate__receipt-label {
+	font-size: 12px;
+	color: var(--ir-gate-faint);
+	flex: 0 0 auto;
+}
+
+.weave-ir-license-gate__receipt-value {
+	display: inline-flex;
+	align-items: center;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: 6px;
+	font-size: var(--font-ui-smaller, 0.85rem);
+	color: var(--ir-gate-ink);
+	text-align: right;
+	min-width: 0;
+}
+
+.weave-ir-license-gate__receipt-mono {
+	font-family: var(--font-monospace);
+	letter-spacing: 0.02em;
+}
+
+.weave-ir-license-gate__receipt-badge {
+	display: inline-flex;
+	padding: 0.12rem 0.45rem;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--color-purple, #8b5cf6) 16%, transparent);
+	color: var(--color-purple, #7c3aed);
+	font-size: 0.7rem;
+	font-weight: 600;
+}
+
+.weave-ir-license-gate__receipt-public-tag {
+	display: inline-flex;
+	padding: 0.12rem 0.45rem;
+	border-radius: 999px;
+	background: var(--background-modifier-hover, color-mix(in srgb, var(--ir-gate-ink) 6%, transparent));
+	color: var(--ir-gate-faint);
+	font-size: 0.7rem;
+	font-weight: 500;
+}
+
+.weave-ir-license-gate__receipt-status {
+	gap: 0.4rem;
+}
+
+.weave-ir-license-gate__receipt-dot {
+	width: 0.45rem;
+	height: 0.45rem;
+	border-radius: 50%;
+	background: var(--color-purple, #8b5cf6);
+}
+
+.weave-ir-license-gate__success-actions {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 10px;
+}
+
+.weave-ir-license-gate__success-actions .weave-ir-license-gate__btn {
+	width: 100%;
+}
+
+.weave-ir-license-gate__success .weave-ir-license-gate__assurance {
+	margin-top: 16px;
+}
+
+@media (max-width: 420px) {
+	.weave-ir-license-gate__success-actions {
+		grid-template-columns: 1fr;
+	}
+}
+
+.weave-ir-license-gate__thanks .weave-ir-license-gate__btn--primary {
+	margin-top: 0;
+}
+
+.weave-ir-premium-feature-popover.weave-ir-license-gate .weave-ir-license-gate__text-link,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__text-link {
+	appearance: none;
+	-webkit-appearance: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	margin: 16px 0 0;
+	padding: 0;
+	border: none;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+	color: var(--ir-gate-ink);
+	font: inherit;
+	font-size: var(--font-ui-smaller, 0.85rem);
+	font-weight: 500;
+	cursor: pointer;
+	opacity: 1;
+}
+
+.weave-ir-premium-feature-popover.weave-ir-license-gate .weave-ir-license-gate__text-link:hover {
+	opacity: 0.7;
+}
+
+/* —— Gate form (EnhancedActivationForm presentation=gate) —— */
+.enhanced-activation-form--gate {
+	width: 100%;
+	max-width: none;
+	margin: 0;
+	padding: 0;
+	border: none;
+	background: transparent;
+	gap: 0;
+}
+
+.weave-ir-license-gate__form {
+	display: flex;
+	flex-direction: column;
+	gap: 22px;
+	width: 100%;
+}
+
+.weave-ir-license-gate__field {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 0;
+}
+
+.weave-ir-license-gate__field--sponsor {
+	gap: 10px;
+}
+
+.weave-ir-license-gate__sponsor-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	min-width: 0;
+}
+
+.weave-ir-license-gate__sponsor-toggle {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px;
+	border-radius: 999px;
+	border: 1px solid var(--ir-gate-line);
+	background: transparent;
+	flex: 0 0 auto;
+}
+
+.weave-ir-premium-feature-popover.weave-ir-license-gate .weave-ir-license-gate__sponsor-toggle-btn,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__sponsor-toggle-btn,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__sponsor-toggle-btn:hover,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__sponsor-toggle-btn:focus,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__sponsor-toggle-btn:active,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__sponsor-toggle-btn:focus-visible {
+	appearance: none;
+	-webkit-appearance: none;
+	margin: 0;
+	padding: 4px 10px;
+	min-height: 0;
+	height: auto;
+	border: none;
+	border-radius: 999px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--ir-gate-faint);
+	font: inherit;
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 1.2;
+	cursor: pointer;
+	outline: none;
+}
+
+.weave-ir-premium-feature-popover.weave-ir-license-gate
+	button.weave-ir-license-gate__sponsor-toggle-btn.is-active,
+.weave-ir-premium-feature-popover.weave-ir-license-gate
+	button.weave-ir-license-gate__sponsor-toggle-btn.is-active:hover {
+	background: var(--background-modifier-hover, color-mix(in srgb, var(--ir-gate-ink) 8%, transparent));
+	color: var(--ir-gate-ink);
+	box-shadow: 0 1px 2px color-mix(in srgb, var(--ir-gate-ink) 8%, transparent);
+}
+
+.weave-ir-premium-feature-popover.weave-ir-license-gate
+	button.weave-ir-license-gate__sponsor-toggle-btn:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+.weave-ir-license-gate__field-hint,
+.weave-ir-license-gate__anonymous-note {
+	margin: 2px 0 0;
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--ir-gate-faint);
+}
+
+.weave-ir-license-gate__label {
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--ir-gate-faint);
+	letter-spacing: 0.01em;
+}
+
+.weave-ir-license-gate__control {
+	display: flex;
+	align-items: center;
+	min-height: 0;
+	padding: 0 0 10px;
+	border: none;
+	border-bottom: 1px solid var(--ir-gate-line);
+	border-radius: 0;
+	background: transparent;
+	transition: border-color 140ms ease;
+}
+
+.weave-ir-license-gate__control:focus-within {
+	border-bottom-color: var(--ir-gate-ink);
+	box-shadow: none;
+}
+
+.weave-ir-license-gate__control.is-invalid {
+	border-bottom-color: var(--text-error, #ef4444);
+	box-shadow: none;
+}
+
+.weave-ir-license-gate__control.is-valid {
+	border-bottom-color: color-mix(in srgb, var(--color-green, #22c55e) 70%, var(--ir-gate-line));
+	box-shadow: none;
+}
+
+.weave-ir-premium-feature-popover .weave-ir-license-gate__control .weave-ir-license-gate__input,
+.weave-ir-premium-feature-popover .weave-ir-license-gate__control input.weave-ir-license-gate__input {
+	flex: 1 1 auto;
+	min-width: 0;
+	width: 100%;
+	height: auto;
+	margin: 0;
+	border: none;
+	border-radius: 0;
+	outline: none;
+	background: transparent;
+	background-color: transparent;
+	color: var(--ir-gate-ink);
+	font: inherit;
+	font-size: 0.95rem;
+	line-height: 1.4;
+	padding: 4px 0;
+	box-shadow: none;
+}
+
+.weave-ir-premium-feature-popover .weave-ir-license-gate__control .weave-ir-license-gate__input::placeholder {
+	color: var(--ir-gate-faint);
+}
+
+.weave-ir-premium-feature-popover .weave-ir-license-gate__control .weave-ir-license-gate__input:focus,
+.weave-ir-premium-feature-popover .weave-ir-license-gate__control .weave-ir-license-gate__input:hover {
+	border: none;
+	box-shadow: none;
+	background: transparent;
+}
+
+.weave-ir-license-gate__actions {
+	display: flex;
+	flex-direction: column;
+	gap: 0;
+	margin-top: 6px;
+}
+
+/* 扁平按钮：高特异度压过 Obsidian 全局 button / .mod-cta / 主题凸起边框 */
+.weave-ir-premium-feature-popover.weave-ir-license-gate .weave-ir-license-gate__btn,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn:hover,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn:focus,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn:active,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn:focus-visible {
+	appearance: none;
+	-webkit-appearance: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	min-height: 48px;
+	height: auto;
+	margin: 0;
+	padding: 0 16px;
+	border-radius: 10px;
+	font: inherit;
+	font-size: var(--font-ui-small, 0.9rem);
+	font-weight: 600;
+	line-height: 1.2;
+	cursor: pointer;
+	box-shadow: none;
+	outline: none;
+	text-shadow: none;
+	filter: none;
+	transition: opacity 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+.weave-ir-premium-feature-popover.weave-ir-license-gate .weave-ir-license-gate__btn--ghost,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn--ghost,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn--ghost:hover,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn--ghost:focus,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn--ghost:active {
+	min-height: 40px;
+	padding: 0 14px;
+	border: 1px solid var(--ir-gate-line);
+	border-top-color: var(--ir-gate-line);
+	border-right-color: var(--ir-gate-line);
+	border-bottom-color: var(--ir-gate-line);
+	border-left-color: var(--ir-gate-line);
+	background: transparent;
+	background-color: transparent;
+	background-image: none;
+	color: var(--ir-gate-ink);
+	box-shadow: none;
+	font-weight: 500;
+	font-size: var(--font-ui-smaller, 0.85rem);
+}
+
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn--ghost:hover:not(:disabled) {
+	background: var(--background-modifier-hover);
+	background-image: none;
+	box-shadow: none;
+}
+
+.weave-ir-premium-feature-popover.weave-ir-license-gate .weave-ir-license-gate__btn--primary,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn--primary,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn--primary:hover,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn--primary:focus,
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn--primary:active {
+	width: 100%;
+	border: none;
+	border-width: 0;
+	color: var(--ir-gate-surface);
+	background: var(--ir-gate-ink);
+	background-color: var(--ir-gate-ink);
+	background-image: none;
+	box-shadow: none;
+}
+
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn--primary:hover:not(:disabled) {
+	opacity: 0.88;
+	box-shadow: none;
+	filter: none;
+}
+
+.weave-ir-premium-feature-popover.weave-ir-license-gate button.weave-ir-license-gate__btn--offline {
+	margin-top: 10px;
+}
+
+.weave-ir-license-gate__spinner {
+	width: 16px;
+	height: 16px;
+	border: 2px solid color-mix(in srgb, var(--ir-gate-surface) 35%, transparent);
+	border-top-color: var(--ir-gate-surface);
+	border-radius: 50%;
+	animation: weave-ir-license-gate-spin 0.7s linear infinite;
+}
+
+@keyframes weave-ir-license-gate-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.weave-ir-license-gate__alert {
+	margin-top: 14px;
+	padding: 12px 0 0;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+}
+
+.weave-ir-license-gate__alert-text {
+	margin: 0;
+	font-size: var(--font-ui-smaller, 0.85rem);
+	color: var(--text-error, #b91c1c);
+	line-height: 1.45;
+}
+
+.weave-ir-license-gate__alert-hint {
+	margin: 8px 0 0;
+	font-size: 12px;
+	color: var(--ir-gate-faint);
+	line-height: 1.45;
+}
+
+.enhanced-activation-form--gate .activation-success-state {
+	border-radius: 12px;
+	box-shadow: none;
+}
+
+/* —— Compare panel chrome —— */
+.weave-ir-license-gate__compare-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 0.75rem;
+	padding: 1rem 3rem 0.85rem 1.25rem;
+	border-bottom: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	flex: 0 0 auto;
+	position: sticky;
+	top: 0;
+	z-index: 1;
+}
+
+.weave-ir-license-gate__compare-head-main {
+	min-width: 0;
+	flex: 1 1 auto;
+}
+
+.weave-ir-license-gate__compare-title {
+	margin: 0;
+	font-size: var(--font-ui-medium, 1rem);
+	font-weight: 600;
+	color: var(--text-normal);
+	line-height: 1.35;
+}
+
+.weave-ir-license-gate__compare-desc {
+	margin: 0.35rem 0 0;
+	padding-left: 16px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller, 0.85rem);
+	line-height: 1.5;
+}
+
+.weave-ir-license-gate__back {
+	appearance: none;
+	-webkit-appearance: none;
+	flex: 0 0 auto;
+	margin: 0;
+	padding: 0.35rem 0.55rem;
+	border: none;
+	border-radius: var(--radius-s, 6px);
+	background: transparent;
+	color: var(--text-normal);
+	font: inherit;
+	font-size: var(--font-ui-smaller, 0.85rem);
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.weave-ir-license-gate__back:hover {
+	background: var(--background-modifier-hover);
+}
+
+.weave-ir-premium-feature-popover__content {
+	flex: 0 0 auto;
+	overflow: visible;
+	padding: 1rem 1.25rem 1.25rem;
+	display: flex;
+	flex-direction: column;
+	gap: var(--ir-premium-prompt-gap-md);
+	background: var(--background-primary);
+}
+
+.weave-ir-premium-feature-popover__catalogue {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	gap: 0;
+	width: 100%;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m, 8px);
+	overflow: hidden;
+	background: var(--background-secondary);
+}
+
+.weave-ir-premium-feature-popover__column {
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.weave-ir-premium-feature-popover__column + .weave-ir-premium-feature-popover__column {
+	border-left: 1px solid var(--background-modifier-border);
+}
+
+.weave-ir-premium-feature-popover__column.is-highlighted {
+	background: color-mix(in srgb, var(--text-accent) 4%, var(--background-secondary));
+}
+
+.weave-ir-premium-feature-popover__column-head {
+	padding: 0.85rem 0.95rem 0.7rem;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.weave-ir-premium-feature-popover__column--basic .weave-ir-premium-feature-popover__column-head {
+	background: color-mix(in srgb, var(--color-blue, #3b82f6) 10%, var(--background-secondary));
+}
+
+.weave-ir-premium-feature-popover__column--premium .weave-ir-premium-feature-popover__column-head {
+	background: color-mix(in srgb, var(--color-purple, #a855f7) 10%, var(--background-secondary));
+}
+
+.weave-ir-premium-feature-popover__tier {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35rem;
+	margin-bottom: 0.35rem;
+	padding: 0.15rem 0.45rem;
+	border-radius: 999px;
+	font-size: var(--font-ui-smallest, 0.7rem);
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	line-height: 1.2;
+}
+
+.weave-ir-premium-feature-popover__tier::before {
+	content: "";
+	width: 0.35rem;
+	height: 0.35rem;
+	border-radius: 50%;
+	background: currentColor;
+}
+
+.weave-ir-premium-feature-popover__tier--basic {
+	color: var(--color-blue, #2563eb);
+	background: color-mix(in srgb, var(--color-blue, #3b82f6) 14%, transparent);
+}
+
+.weave-ir-premium-feature-popover__tier--premium {
+	color: var(--color-purple, #9333ea);
+	background: color-mix(in srgb, var(--color-purple, #a855f7) 14%, transparent);
+}
+
+.weave-ir-premium-feature-popover__column-blurb {
+	margin: 0.35rem 0 0;
+	font-size: var(--font-ui-smaller, 0.82rem);
+	color: var(--text-muted);
+	line-height: 1.4;
+}
+
+.weave-ir-premium-feature-popover__list {
+	margin: 0;
+	padding: 0.35rem 0.4rem 0.5rem;
+	list-style: none;
+	display: flex;
+	flex-direction: column;
+	gap: 0.1rem;
+}
+
+.weave-ir-premium-feature-popover__row {
+	display: grid;
+	grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+	gap: 0.45rem;
+	align-items: center;
+	padding: 0.45rem 0.5rem;
+	border-radius: var(--radius-s, 6px);
+}
+
+.weave-ir-premium-feature-popover__row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.weave-ir-premium-feature-popover__row.is-active {
+	background: var(--background-modifier-hover);
+}
+
+.weave-ir-premium-feature-popover__row.is-active .weave-ir-premium-feature-popover__name {
+	color: var(--text-accent);
+}
+
+.weave-ir-premium-feature-popover__row.is-includes-all .weave-ir-premium-feature-popover__name {
+	font-weight: 600;
+}
+
+.weave-ir-premium-feature-popover__index {
+	font-variant-numeric: tabular-nums;
+	font-size: var(--font-ui-smallest, 0.7rem);
+	font-weight: 500;
+	color: var(--text-faint, var(--text-muted));
+	line-height: 1;
+}
+
+.weave-ir-premium-feature-popover__name {
+	min-width: 0;
+	font-size: var(--font-ui-small, 0.9rem);
+	font-weight: 550;
+	color: var(--text-normal);
+	line-height: 1.35;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.weave-ir-premium-feature-popover__badge {
+	flex-shrink: 0;
+	font-size: var(--font-ui-smallest, 0.68rem);
+	font-weight: 600;
+	letter-spacing: 0.03em;
+	text-transform: uppercase;
+	line-height: 1;
+}
+
+.weave-ir-premium-feature-popover__badge--shared {
+	color: var(--color-blue, #2563eb);
+}
+
+.weave-ir-premium-feature-popover__badge--plus {
+	color: var(--color-purple, #9333ea);
+}
+
+/*
+ * Mobile: keep the gate below Obsidian status bar / mobile navbar so the
+ * close control stays tappable. Prefer live --weave-modal-* bounds.
+ */
+@media (max-width: 720px) {
+	.weave-ir-premium-feature-popover-overlay {
+		--ir-premium-mobile-inset-top: max(
+			48px,
+			var(--weave-modal-top, 0px),
+			env(safe-area-inset-top, 0px)
+		);
+		--ir-premium-mobile-inset-bottom: max(
+			16px,
+			var(--weave-modal-bottom, 0px),
+			env(safe-area-inset-bottom, 0px)
+		);
+		padding:
+			var(--ir-premium-mobile-inset-top)
+			max(14px, env(safe-area-inset-right, 0px))
+			var(--ir-premium-mobile-inset-bottom)
+			max(14px, env(safe-area-inset-left, 0px));
+		align-items: flex-start;
+	}
+
+	.weave-ir-premium-feature-popover.weave-ir-license-gate {
+		width: 100%;
+		min-height: 0;
+		max-height: var(
+			--weave-modal-max-height,
+			calc(
+				100dvh - var(--ir-premium-mobile-inset-top) - var(--ir-premium-mobile-inset-bottom) -
+					24px
+			)
+		);
+		border-radius: 22px;
+		padding: 22px 18px 18px;
+	}
+
+	.weave-ir-premium-feature-popover.weave-ir-license-gate--compare {
+		width: 100%;
+		padding: 0;
+	}
+
+	.weave-ir-license-gate__title {
+		font-size: 1.65rem;
+	}
+
+	.weave-ir-license-gate__brand {
+		margin-bottom: 22px;
+	}
+
+	.weave-ir-license-gate__secondary {
+		flex-wrap: wrap;
+	}
+
+	.weave-ir-license-gate__compare-head {
+		padding: 0.7rem 2.75rem 0.55rem 0.85rem;
+	}
+
+	.weave-ir-premium-feature-popover__content {
+		padding: 0.55rem 0.75rem 0.7rem;
+	}
+
+	.weave-ir-premium-feature-popover__catalogue {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.weave-ir-premium-feature-popover__column + .weave-ir-premium-feature-popover__column {
+		border-left: none;
+		border-top: 1px solid var(--background-modifier-border);
+	}
+
+	.weave-ir-premium-feature-popover__column-head {
+		padding: 0.65rem 0.75rem 0.55rem;
+	}
+
+	.weave-ir-premium-feature-popover__name {
+		font-size: var(--font-ui-smaller, 0.8rem);
+	}
+}
+
+body.is-phone .weave-ir-premium-feature-popover-overlay {
+	--ir-premium-mobile-inset-top: max(
+		48px,
+		var(--weave-modal-top, 0px),
+		env(safe-area-inset-top, 0px)
+	);
+	--ir-premium-mobile-inset-bottom: max(
+		16px,
+		var(--weave-modal-bottom, 0px),
+		env(safe-area-inset-bottom, 0px)
+	);
+	padding:
+		var(--ir-premium-mobile-inset-top)
+		max(14px, env(safe-area-inset-right, 0px))
+		var(--ir-premium-mobile-inset-bottom)
+		max(14px, env(safe-area-inset-left, 0px));
+	align-items: flex-start;
+}
+
+body.is-phone .weave-ir-premium-feature-popover.weave-ir-license-gate {
+	width: 100%;
+	min-height: 0;
+	max-height: var(
+		--weave-modal-max-height,
+		calc(
+			100dvh - var(--ir-premium-mobile-inset-top) - var(--ir-premium-mobile-inset-bottom) - 24px
+		)
+	);
+}
+
+body.is-phone .weave-ir-premium-feature-popover__catalogue {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+body.is-phone .weave-ir-premium-feature-popover__column + .weave-ir-premium-feature-popover__column {
+	border-left: none;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+body.is-phone .weave-ir-license-gate__secondary {
+	flex-wrap: wrap;
+}

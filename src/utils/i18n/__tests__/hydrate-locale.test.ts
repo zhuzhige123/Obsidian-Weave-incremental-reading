@@ -32,4 +32,17 @@ describe("hydrate-locale", () => {
 			common: { close: "Close", retry: "Retry" },
 		});
 	});
+
+	it("ignores overlay keys that do not exist on the base tree", () => {
+		const base: TranslationKey = {
+			common: { close: "Close" },
+		};
+		const result = applyFlatOverlay(base, {
+			"common.close": "閉じる",
+			"common.orphan.extra": "should not appear",
+		});
+		expect(result).toEqual({
+			common: { close: "閉じる" },
+		});
+	});
 });

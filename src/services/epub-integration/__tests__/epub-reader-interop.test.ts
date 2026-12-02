@@ -7,7 +7,7 @@ import {
 
 vi.mock("../../../utils/epub-reader-access", () => ({
 	EPUB_READER_PLUGIN_ID: "weave-epub-reader",
-	getEpubReaderDisplayName: () => "Weave EPUB 阅读器",
+	getEpubReaderDisplayName: () => "Weave Reader",
 	getEpubReaderPluginAvailability: vi.fn(),
 	getEpubReaderUnavailableMessage: vi.fn(() => "未检测到阅读器"),
 }));

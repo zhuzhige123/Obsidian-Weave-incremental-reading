@@ -3,6 +3,7 @@ import { PluginSettingTab } from "obsidian";
 import {
 	STANDALONE_IR_SETTINGS_NAVIGATE_EVENT,
 	buildStandaloneIRSettingsSearchAliases,
+	listStandaloneIRSettingsTabSearchGroups,
 	resolveStandaloneIRSettingsTabId,
 	type StandaloneIRSettingsTabId,
 } from "./standalone-ir-settings-search";
@@ -39,8 +40,8 @@ export class StandaloneIRSettingsTab extends PluginSettingTab {
 	 * Obsidian 1.13+: used for settings search indexing and rendering.
 	 * Older builds ignore this and continue to call {@link display}.
 	 *
-	 * One host definition keeps a single Svelte composition while aliases make
-	 * major settings discoverable in Obsidian's global settings search.
+	 * Host definition keeps the full panel discoverable; per-tab definitions
+	 * jump into the matching internal tab when a search hit is activated.
 	 */
 	getSettingDefinitions(): IRSettingDefinition[] {
 		const pluginName =
@@ -49,7 +50,7 @@ export class StandaloneIRSettingsTab extends PluginSettingTab {
 			this.plugin.manifest?.description ||
 			"Incremental reading settings for topics, scheduling, and source tracing.";
 
-		return [
+		const definitions: IRSettingDefinition[] = [
 			{
 				name: pluginName,
 				desc: pluginDescription,
@@ -59,6 +60,23 @@ export class StandaloneIRSettingsTab extends PluginSettingTab {
 				},
 			},
 		];
+
+		for (const group of listStandaloneIRSettingsTabSearchGroups()) {
+			definitions.push({
+				name: `${pluginName}: ${group.name}`,
+				desc: group.desc,
+				aliases: group.aliases,
+				action: () => {
+					this.openTab(group.tab);
+				},
+				render: () => {
+					this.pendingInitialTab = group.tab;
+					void this.renderDisplay();
+				},
+			});
+		}
+
+		return definitions;
 	}
 
 	display(): void {

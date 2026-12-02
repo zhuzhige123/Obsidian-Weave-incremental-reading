@@ -5,6 +5,12 @@
 
   interface Props {
     t: (key: string, vars?: Record<string, string | number>) => string;
+    /**
+     * ItemView.containerEl (`.workspace-leaf-content`). Toolbar must live here as a
+     * sibling of `.view-content`, matching file-explorer, so Obsidian phone/theme
+     * rules for `.nav-header` / `.nav-buttons-container` apply unchanged.
+     */
+    leafContentEl?: HTMLElement | null;
     showTodayAllDoneHeaderChip: boolean;
     showDayLoadInfoButton: boolean;
     selectedDayLoadStats: IRCalendarSelectedDayLoadStats | null;
@@ -21,6 +27,7 @@
 
   let {
     t,
+    leafContentEl = null,
     showTodayAllDoneHeaderChip,
     showDayLoadInfoButton,
     selectedDayLoadStats,
@@ -37,6 +44,7 @@
 
   let todayCompleteHintPinned = $state(false);
   let todayCompleteChipEl = $state<HTMLButtonElement | null>(null);
+  let rootEl = $state<HTMLDivElement | null>(null);
 
   function toggleTodayCompleteHint(event: MouseEvent): void {
     event.preventDefault();
@@ -68,13 +76,46 @@
       activeDocument.removeEventListener('pointerdown', handlePointerDown, true);
     };
   });
+
+  /**
+   * File-explorer contract:
+   *   .workspace-leaf-content > .nav-header > .nav-buttons-container
+   *   .workspace-leaf-content > .view-content | .nav-files-container
+   * Keep that sibling relationship so platform CSS (phone bottom pin, theme
+   * `position: static` restore) owns placement — no plugin absolute/order hacks.
+   */
+  $effect(() => {
+    const host = leafContentEl;
+    const el = rootEl;
+    if (!(host instanceof HTMLElement) || !(el instanceof HTMLElement)) {
+      return;
+    }
+
+    const viewContent = host.querySelector(':scope > .view-content');
+    if (viewContent instanceof HTMLElement) {
+      if (el.parentElement !== host || el.nextElementSibling !== viewContent) {
+        host.insertBefore(el, viewContent);
+      }
+    } else if (el.parentElement !== host) {
+      host.appendChild(el);
+    }
+
+    return () => {
+      el.remove();
+    };
+  });
 </script>
 
 <!--
-  Match Obsidian file-explorer: nav-header > nav-buttons-container > clickable-icon.nav-action-button,
-  with setIcon applied directly on the button (no nested icon span).
+  Official classes only: nav-header > nav-buttons-container > clickable-icon.nav-action-button.
+  DOM is portaled to leafContentEl (sibling of .view-content), same as file-explorer.
 -->
-<div class="calendar-top-tools nav-header" role="toolbar" aria-label={t('irSidebar.calendar.topToolbarAria')}>
+<div
+  bind:this={rootEl}
+  class="nav-header calendar-top-tools"
+  role="toolbar"
+  aria-label={t('irSidebar.calendar.topToolbarAria')}
+>
   <div class="nav-buttons-container">
     <button
       class="clickable-icon nav-action-button"
@@ -125,27 +166,27 @@
       aria-label={t('irSidebar.calendar.moreActions')}
       use:obsidianIcon={'settings'}
     ></button>
-  </div>
-  {#if showTodayAllDoneHeaderChip}
-    <button
-      type="button"
-      class="calendar-day-complete-chip clickable-icon"
-      class:is-hint-visible={todayCompleteHintPinned}
-      bind:this={todayCompleteChipEl}
-      aria-label={t('irSidebar.calendar.todayAllDoneShort')}
-      aria-describedby="calendar-day-complete-chip-hint"
-      aria-expanded={todayCompleteHintPinned}
-      onclick={toggleTodayCompleteHint}
-    >
-      <span
-        id="calendar-day-complete-chip-hint"
-        class="calendar-day-complete-chip__hint"
-        role="tooltip"
+    {#if showTodayAllDoneHeaderChip}
+      <button
+        type="button"
+        class="calendar-day-complete-chip clickable-icon nav-action-button"
+        class:is-hint-visible={todayCompleteHintPinned}
+        bind:this={todayCompleteChipEl}
+        aria-label={t('irSidebar.calendar.todayAllDoneShort')}
+        aria-describedby="calendar-day-complete-chip-hint"
+        aria-expanded={todayCompleteHintPinned}
+        onclick={toggleTodayCompleteHint}
       >
-        <span class="calendar-day-complete-chip__hint-title">{t('irSidebar.calendar.todayAllDoneShort')}</span>
-        <span class="calendar-day-complete-chip__hint-detail">{t('irSidebar.calendar.todayAllDone')}</span>
-      </span>
-      <ObsidianIcon name="check-circle" size={14} />
-    </button>
-  {/if}
+        <span
+          id="calendar-day-complete-chip-hint"
+          class="calendar-day-complete-chip__hint"
+          role="tooltip"
+        >
+          <span class="calendar-day-complete-chip__hint-title">{t('irSidebar.calendar.todayAllDoneShort')}</span>
+          <span class="calendar-day-complete-chip__hint-detail">{t('irSidebar.calendar.todayAllDone')}</span>
+        </span>
+        <ObsidianIcon name="check-circle" size={14} />
+      </button>
+    {/if}
+  </div>
 </div>

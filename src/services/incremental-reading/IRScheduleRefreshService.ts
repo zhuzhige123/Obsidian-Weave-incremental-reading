@@ -205,6 +205,13 @@ const FULL_INVALIDATION_RECOMPUTE_REASONS = new Set<ScheduleRecomputeReason>([
 	"ui_refresh",
 ]);
 
+/** 数据可能整体变少/重建：侧栏不得走 protectAgainstShrink 快路径留幽灵项。 */
+export function isFullInvalidationRecomputeReason(
+	reason: ScheduleRecomputeReason | undefined,
+): boolean {
+	return Boolean(reason && FULL_INVALIDATION_RECOMPUTE_REASONS.has(reason));
+}
+
 export function shouldUseDeckScopedScheduleRefresh(
 	reason: ScheduleRecomputeReason,
 	options?: Pick<RecomputeOptions, "deckIds" | "priorityDateKeys">,
@@ -212,7 +219,7 @@ export function shouldUseDeckScopedScheduleRefresh(
 	if (!options?.deckIds?.length || !options?.priorityDateKeys?.length) {
 		return false;
 	}
-	return !FULL_INVALIDATION_RECOMPUTE_REASONS.has(reason);
+	return !isFullInvalidationRecomputeReason(reason);
 }
 
 /** ir-data-updated 可由 runtime.notify 单独驱动的局部刷新（避免 Sidebar 双重重载）。 */
@@ -225,7 +232,7 @@ export function isProjectionPrimaryDataUpdate(
 	if (detail.reason === "change_priority") {
 		return false;
 	}
-	return !FULL_INVALIDATION_RECOMPUTE_REASONS.has(detail.reason);
+	return !isFullInvalidationRecomputeReason(detail.reason);
 }
 
 function notifyProjectionPatch(

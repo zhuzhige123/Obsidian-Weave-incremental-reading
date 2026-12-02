@@ -105,19 +105,41 @@ function chunkBelongsToDeckScope(
 	return getChunkTopicIds(chunk).some((deckId) => deckIds.has(deckId));
 }
 
-function comparePendingAdmissionChunks(
+function readPendingSequenceGroup(chunk: IRChunkFileData): string {
+	return String(chunk.meta?.sourceSequenceGroup || "").trim();
+}
+
+function readPendingSequenceOrder(chunk: IRChunkFileData): number {
+	const order = Number(chunk.meta?.sourceSequenceOrder || 0);
+	return Number.isFinite(order) && order > 0 ? order : 0;
+}
+
+/**
+ * 待放出排序：同序列组内必须按 sourceSequenceOrder 升序（禁止跳号抢放）；
+ * 跨组再按优先级。
+ */
+export function comparePendingAdmissionChunks(
 	left: IRChunkFileData,
 	right: IRChunkFileData,
 ): number {
+	const leftGroup = readPendingSequenceGroup(left);
+	const rightGroup = readPendingSequenceGroup(right);
+	const leftOrder = readPendingSequenceOrder(left);
+	const rightOrder = readPendingSequenceOrder(right);
+
+	if (leftGroup && leftGroup === rightGroup && leftOrder > 0 && rightOrder > 0) {
+		if (leftOrder !== rightOrder) {
+			return leftOrder - rightOrder;
+		}
+	}
+
 	const leftPriority = Number(left.priorityUi ?? left.priorityEff ?? 0);
 	const rightPriority = Number(right.priorityUi ?? right.priorityEff ?? 0);
 	if (rightPriority !== leftPriority) {
 		return rightPriority - leftPriority;
 	}
 
-	const leftOrder = Number(left.meta?.sourceSequenceOrder || 0);
-	const rightOrder = Number(right.meta?.sourceSequenceOrder || 0);
-	if (leftOrder !== rightOrder) {
+	if (leftOrder !== rightOrder && leftOrder > 0 && rightOrder > 0) {
 		return leftOrder - rightOrder;
 	}
 
@@ -136,6 +158,54 @@ function comparePendingAdmissionChunks(
 		String(right.chunkId || ""),
 		"zh-CN",
 	);
+}
+
+/**
+ * 同组仍有更靠前的待放出项时，禁止跳号准入。
+ */
+export function hasPendingSequencePredecessor(
+	candidate: IRChunkFileData,
+	pendingPool: IRChunkFileData[],
+	alreadyAdmittingIds: Set<string>,
+): boolean {
+	const group = readPendingSequenceGroup(candidate);
+	const order = readPendingSequenceOrder(candidate);
+	if (!group || order <= 0) {
+		return false;
+	}
+
+	return pendingPool.some((other) => {
+		if (other.chunkId === candidate.chunkId) {
+			return false;
+		}
+		if (alreadyAdmittingIds.has(String(other.chunkId || ""))) {
+			return false;
+		}
+		if (readPendingSequenceGroup(other) !== group) {
+			return false;
+		}
+		const otherOrder = readPendingSequenceOrder(other);
+		return otherOrder > 0 && otherOrder < order;
+	});
+}
+
+function selectAdmittablePendingChunks(
+	pending: IRChunkFileData[],
+	admitCount: number,
+): IRChunkFileData[] {
+	const toAdmit: IRChunkFileData[] = [];
+	const admittingIds = new Set<string>();
+	for (const chunk of pending) {
+		if (toAdmit.length >= admitCount) {
+			break;
+		}
+		if (hasPendingSequencePredecessor(chunk, pending, admittingIds)) {
+			continue;
+		}
+		toAdmit.push(chunk);
+		admittingIds.add(String(chunk.chunkId || ""));
+	}
+	return toAdmit;
 }
 
 export function selectFolderSubscriptionAdmissionCandidates(options: {
@@ -188,7 +258,7 @@ export function selectFolderSubscriptionAdmissionCandidates(options: {
 		.sort(comparePendingAdmissionChunks);
 
 	return {
-		toAdmit: pending.slice(0, quota.admitCount),
+		toAdmit: selectAdmittablePendingChunks(pending, quota.admitCount),
 		remainingSlots: quota.admitCount,
 		remainingMinutes: quota.remainingMinutes,
 		todayOccupied,
@@ -274,7 +344,10 @@ export async function admitPendingFolderSubscriptionChunks(options: {
 			nowMs,
 		}),
 	);
-	await storage.saveChunkDataBatch(updated);
+	// 调用方在 ScheduleKernel.recompute 内会继续读源并重建投影；此处跳过全量失效以免中途抹日索引。
+	await storage.saveChunkDataBatch(updated, {
+		skipScheduleCacheInvalidate: true,
+	});
 
 	return {
 		admittedChunkIds: updated.map((chunk) => chunk.chunkId),

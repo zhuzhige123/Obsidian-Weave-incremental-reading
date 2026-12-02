@@ -14,6 +14,7 @@ const DEFAULT_DEBOUNCE_MS = 750;
 
 const SCOPED_DEBOUNCE_REASONS = new Set<ScheduleRecomputeReason>([
 	"complete_block",
+	"schedule_menu",
 	"postpone_block",
 	"manual_reschedule",
 ]);
@@ -114,6 +115,10 @@ export class IRScheduleRecomputeCoordinator {
 	private async flushPending(): Promise<void> {
 		if (this.flushPromise) {
 			await this.flushPromise;
+			// 冲洗期间若又合并了请求，继续冲掉，避免 pending / Promise 悬挂。
+			if (this.pending && this.flushResolvers.length > 0) {
+				await this.flushPending();
+			}
 			return;
 		}
 
@@ -156,6 +161,9 @@ export class IRScheduleRecomputeCoordinator {
 			}
 		} finally {
 			this.flushPromise = null;
+			if (this.pending && this.flushResolvers.length > 0) {
+				await this.flushPending();
+			}
 		}
 	}
 }
@@ -173,7 +181,7 @@ export function getSharedIRScheduleRecomputeCoordinator(
 	return coordinator;
 }
 
-/** 对 complete/postpone 等操作 debounce 合并 L2 重算；其它 reason 立即重算。 */
+/** 对 complete / schedule_menu / postpone 等操作 debounce 合并 L2 重算；其它 reason 立即重算。 */
 export function scheduleDebouncedRecomputeAndBroadcastIRData(
 	app: App,
 	reason: ScheduleRecomputeReason,

@@ -67,7 +67,7 @@ describe("IRCalendarViewLoadService", () => {
 		);
 	});
 
-	it("returns shell_only when projection exists even if reconcile is not skipped", async () => {
+	it("returns shell_only when projection exists without awaiting skip gate", async () => {
 		shouldSkipMock.mockResolvedValue(false);
 
 		const result = await loadIRCalendarView(app, {
@@ -77,12 +77,13 @@ describe("IRCalendarViewLoadService", () => {
 
 		expect(result.phase).toBe("shell_only");
 		expect(result.projectionHydrate?.source).toBe("day_index");
-		expect(shouldSkipMock).toHaveBeenCalled();
+		// 壳路径禁止 await shouldSkip（会挡首屏）；对账交给侧栏后台。
+		expect(shouldSkipMock).not.toHaveBeenCalled();
 		expect(tryGetTier0Mock).not.toHaveBeenCalled();
 		expect(getCalendarQueryResultMock).not.toHaveBeenCalled();
 	});
 
-	it("returns shell_only when projection and skip reconcile", async () => {
+	it("returns shell_only when projection is ready", async () => {
 		const result = await loadIRCalendarView(app, {
 			priorityDateKeys: ["2026-06-19"],
 			monthKeys: ["2026-06"],
@@ -92,7 +93,7 @@ describe("IRCalendarViewLoadService", () => {
 		expect(result.projectionHydrate?.source).toBe("day_index");
 		expect(result.fastQuery).toBeNull();
 		expect(result.tier0).toBeNull();
-		expect(shouldSkipMock).toHaveBeenCalled();
+		expect(shouldSkipMock).not.toHaveBeenCalled();
 		expect(tryGetTier0Mock).not.toHaveBeenCalled();
 	});
 
@@ -104,13 +105,12 @@ describe("IRCalendarViewLoadService", () => {
 		expect(hydrateMonthMock).toHaveBeenCalledWith(undefined, ["2026-06"]);
 	});
 
-	it("does not return shell_only with null projection when only skip gate is true", async () => {
+	it("does not return shell_only with null projection", async () => {
 		ensureReadyMock.mockResolvedValue({
 			level: "R0_shell",
 			monthHeatmap: new Map([["2026-06", { "2026-06-19": 3 }]]),
 			projection: null,
 		});
-		shouldSkipMock.mockResolvedValue(true);
 		tryGetTier0Mock.mockResolvedValue(null);
 
 		const result = await loadIRCalendarView(app, {
@@ -121,5 +121,6 @@ describe("IRCalendarViewLoadService", () => {
 		expect(result.phase).toBe("empty");
 		expect(result.projectionHydrate).toBeNull();
 		expect(tryGetTier0Mock).toHaveBeenCalled();
+		expect(shouldSkipMock).not.toHaveBeenCalled();
 	});
 });

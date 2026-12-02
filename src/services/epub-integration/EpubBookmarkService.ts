@@ -1,7 +1,7 @@
 /**
  * EPUB 阅读器互操作 API — 书签读写服务。
  *
- * 由 `src/services/epub-integration/index.ts` 对外导出，供 Weave EPUB Reader
+ * 由 `src/services/epub-integration/index.ts` 对外导出，供 Weave Reader
  * 等宿主插件通过插件注册表调用；独立 IR 本体不直接挂载此服务。
  */
 import { App, TFile, normalizePath, parseYaml } from "obsidian";

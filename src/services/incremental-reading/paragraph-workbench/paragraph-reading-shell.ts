@@ -4,16 +4,34 @@ import type {
 	IRParagraphWorkbenchTransitionStyle,
 } from "../../../types/plugin-settings.d";
 import type { ParagraphWorkbenchDisplay } from "./types";
+import {
+	resolveParagraphWorkbenchRoamSettings,
+	type ParagraphRoamScope,
+} from "./paragraph-roam-scope";
 
 export const PARAGRAPH_WORKBENCH_FONT_SCALE_MIN = 85;
 export const PARAGRAPH_WORKBENCH_FONT_SCALE_MAX = 135;
 export const PARAGRAPH_WORKBENCH_FONT_SCALE_DEFAULT = 100;
 
-export const DEFAULT_PARAGRAPH_WORKBENCH_DISPLAY_SETTINGS: Required<IRParagraphWorkbenchDisplaySettings> =
+export type ResolvedParagraphWorkbenchDisplaySettings = Required<
+	Pick<
+		IRParagraphWorkbenchDisplaySettings,
+		| "fontScale"
+		| "surfaceStyle"
+		| "transitionStyle"
+		| "openMarkdownBlockPointsInWorkbench"
+	>
+> & {
+	roam: ParagraphRoamScope;
+};
+
+export const DEFAULT_PARAGRAPH_WORKBENCH_DISPLAY_SETTINGS: ResolvedParagraphWorkbenchDisplaySettings =
 	{
 		fontScale: PARAGRAPH_WORKBENCH_FONT_SCALE_DEFAULT,
 		surfaceStyle: "spotlight",
 		transitionStyle: "settle",
+		openMarkdownBlockPointsInWorkbench: true,
+		roam: resolveParagraphWorkbenchRoamSettings(null),
 	};
 
 export function clampParagraphWorkbenchFontScale(value: unknown): number {
@@ -50,7 +68,7 @@ export function normalizeParagraphWorkbenchTransitionStyle(
 
 export function resolveParagraphWorkbenchDisplaySettings(
 	settings?: IRParagraphWorkbenchDisplaySettings | null,
-): Required<IRParagraphWorkbenchDisplaySettings> {
+): ResolvedParagraphWorkbenchDisplaySettings {
 	return {
 		fontScale: clampParagraphWorkbenchFontScale(settings?.fontScale),
 		surfaceStyle: normalizeParagraphWorkbenchSurfaceStyle(
@@ -59,12 +77,11 @@ export function resolveParagraphWorkbenchDisplaySettings(
 		transitionStyle: normalizeParagraphWorkbenchTransitionStyle(
 			settings?.transitionStyle,
 		),
+		openMarkdownBlockPointsInWorkbench:
+			settings?.openMarkdownBlockPointsInWorkbench !== false,
+		roam: resolveParagraphWorkbenchRoamSettings(settings?.roam),
 	};
 }
-
-export const PARAGRAPH_SCHEDULE_INTERVAL_DAYS = [1, 3, 7, 14] as const;
-export type ParagraphScheduleIntervalDays =
-	typeof PARAGRAPH_SCHEDULE_INTERVAL_DAYS[number];
 
 export const PARAGRAPH_PRIORITY_UI_MIN = 0;
 export const PARAGRAPH_PRIORITY_UI_MAX = 10;
@@ -131,37 +148,5 @@ export function buildParagraphWorkbenchDisplay(input: {
 			typeof input.queueTotal === "number" && Number.isFinite(input.queueTotal)
 				? Math.max(0, Math.round(input.queueTotal))
 				: undefined,
-		postponeMinutes: estimatedBlockMinutes ?? estimatedBookMinutes,
 	};
-}
-
-export function resolveParagraphPostponeMinutes(
-	display: ParagraphWorkbenchDisplay | null | undefined,
-): number | undefined {
-	if (!display) {
-		return undefined;
-	}
-	const minutes =
-		display.postponeMinutes ??
-		display.estimatedBlockMinutes ??
-		display.estimatedBookMinutes;
-	if (
-		typeof minutes !== "number" ||
-		!Number.isFinite(minutes) ||
-		minutes <= 0
-	) {
-		return undefined;
-	}
-	return Math.max(1, Math.round(minutes));
-}
-
-export function normalizeParagraphScheduleIntervalDays(
-	value: unknown,
-	fallback: ParagraphScheduleIntervalDays = 7,
-): ParagraphScheduleIntervalDays {
-	const numeric = typeof value === "number" ? value : Number(value);
-	if (numeric === 1 || numeric === 3 || numeric === 7 || numeric === 14) {
-		return numeric;
-	}
-	return fallback;
 }

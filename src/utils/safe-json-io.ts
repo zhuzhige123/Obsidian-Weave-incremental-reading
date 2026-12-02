@@ -13,6 +13,15 @@ import { getPluginPaths } from "../config/paths";
 import { DirectoryUtils } from "./directory-utils";
 import { logger } from "./logger";
 
+/** 统一换行符，避免跨平台 diff 误判导致无意义抬 mtime */
+export function normalizeTextForCompare(content: string): string {
+	return String(content ?? "").replace(/\r\n/g, "\n");
+}
+
+export function textContentEquals(existing: string, next: string): boolean {
+	return normalizeTextForCompare(existing) === normalizeTextForCompare(next);
+}
+
 function getBackupDir(app?: { vault: { configDir: string } }): string {
 	return `${getPluginPaths(app).backups}/json-recovery`;
 }
@@ -102,7 +111,7 @@ export async function safeWriteJson(
 	try {
 		if (await adapter.exists(filePath)) {
 			const current = await adapter.read(filePath);
-			if (current === content) {
+			if (textContentEquals(current, content)) {
 				return;
 			}
 			// 只有当前内容是有效 JSON 时才备份（避免备份已损坏的文件）

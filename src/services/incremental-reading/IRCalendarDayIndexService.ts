@@ -9,7 +9,9 @@ import {
 import { mergeMaterialsByDateMaps } from "./IRCalendarDayQueueMerge";
 import type { ScheduleItem } from "./IRCalendarScheduleItem";
 
-export const IR_CALENDAR_DAY_INDEX_VERSION = "2.1.0";
+export const IR_CALENDAR_DAY_INDEX_VERSION = "2.2.0";
+/** 兼容读取：主文件内联 slices 的旧版。 */
+export const IR_CALENDAR_DAY_INDEX_LEGACY_INLINE_VERSION = "2.1.0";
 
 const PROJECTION_WRITE_DEBOUNCE_MS = 400;
 
@@ -34,7 +36,13 @@ export interface IRCalendarDayIndexScope {
 	daySummaries: Record<string, IRCalendarDaySummary>;
 	/** 按月聚合的热力计数：YYYY-MM -> { YYYY-MM-DD: count } */
 	monthSummaries: Record<string, Record<string, number>>;
+	/**
+	 * 日列表切片。2.2+ 落盘时主文件可为空，正文在按月 shard；
+	 * 内存中仍可保留已加载切片。
+	 */
 	slices: Record<string, SerializedDayScheduleItem[]>;
+	/** 落盘时 slices 是否已拆到按月文件。 */
+	slicesSharded?: boolean;
 }
 
 interface IRCalendarDayIndexStore {
@@ -105,9 +113,14 @@ export class IRCalendarDayIndexService {
 			return null;
 		}
 
+		const slices = await this.resolveSlicesForDateKeys(
+			cacheKey,
+			scope,
+			priorityDateKeys,
+		);
 		const materialsByDate = new Map<string, ScheduleItem[]>();
 		for (const dateKey of priorityDateKeys) {
-			const items = (scope.slices[dateKey] || []).map((item) =>
+			const items = (slices[dateKey] || []).map((item) =>
 				this.hydrateScheduleItem(item),
 			);
 			materialsByDate.set(dateKey, items);
@@ -138,6 +151,8 @@ export class IRCalendarDayIndexService {
 		settingsFingerprint: string;
 		scheduleFingerprint: string;
 		dateKeys: string[];
+		/** 首屏 stale-while-revalidate：仅校验 settings，允许 schedule 指纹过期。 */
+		allowStaleScheduleFingerprint?: boolean;
 	}): Promise<{
 		materialsByDate: Map<string, ScheduleItem[]>;
 		daySummaries: Map<string, IRCalendarDaySummary>;
@@ -145,6 +160,7 @@ export class IRCalendarDayIndexService {
 		const cacheKey = String(input.cacheKey || "").trim();
 		const settingsFingerprint = String(input.settingsFingerprint || "").trim();
 		const scheduleFingerprint = String(input.scheduleFingerprint || "").trim();
+		const allowStale = input.allowStaleScheduleFingerprint === true;
 		const dateKeys = Array.from(
 			new Set(
 				input.dateKeys.map((key) => String(key || "").trim()).filter(Boolean),
@@ -153,24 +169,27 @@ export class IRCalendarDayIndexService {
 		if (
 			!cacheKey ||
 			!settingsFingerprint ||
-			!scheduleFingerprint ||
+			(!allowStale && !scheduleFingerprint) ||
 			dateKeys.length === 0
 		) {
 			return null;
 		}
 
 		const scope = await this.readScope(cacheKey);
+		if (!scope || scope.settingsFingerprint !== settingsFingerprint) {
+			return null;
+		}
 		if (
-			!scope ||
-			scope.settingsFingerprint !== settingsFingerprint ||
+			!allowStale &&
 			scope.scheduleFingerprint !== scheduleFingerprint
 		) {
 			return null;
 		}
 
+		const slices = await this.resolveSlicesForDateKeys(cacheKey, scope, dateKeys);
 		const materialsByDate = new Map<string, ScheduleItem[]>();
 		for (const dateKey of dateKeys) {
-			const items = (scope.slices[dateKey] || []).map((item) =>
+			const items = (slices[dateKey] || []).map((item) =>
 				this.hydrateScheduleItem(item),
 			);
 			materialsByDate.set(dateKey, items);
@@ -188,17 +207,19 @@ export class IRCalendarDayIndexService {
 
 	/**
 	 * 仅恢复指定月份的热力计数，不加载日列表切片。
-	 * scheduleFingerprint 必填且须与 scope 一致，避免冷启动用过期热力卡住日列表就绪判定。
+	 * 默认要求 scheduleFingerprint 一致；首屏可 allowStale 先出点阵，列表由 due/切片另补。
 	 */
 	async tryHydrateMonthHeatmap(input: {
 		cacheKey: string;
 		settingsFingerprint: string;
 		monthKeys: string[];
 		scheduleFingerprint: string;
+		allowStaleScheduleFingerprint?: boolean;
 	}): Promise<Map<string, Record<string, number>> | null> {
 		const cacheKey = String(input.cacheKey || "").trim();
 		const settingsFingerprint = String(input.settingsFingerprint || "").trim();
 		const scheduleFingerprint = String(input.scheduleFingerprint || "").trim();
+		const allowStale = input.allowStaleScheduleFingerprint === true;
 		const monthKeys = Array.from(
 			new Set(
 				input.monthKeys.map((key) => String(key || "").trim()).filter(Boolean),
@@ -207,7 +228,7 @@ export class IRCalendarDayIndexService {
 		if (
 			!cacheKey ||
 			!settingsFingerprint ||
-			!scheduleFingerprint ||
+			(!allowStale && !scheduleFingerprint) ||
 			monthKeys.length === 0
 		) {
 			return null;
@@ -217,7 +238,7 @@ export class IRCalendarDayIndexService {
 		if (!scope || scope.settingsFingerprint !== settingsFingerprint) {
 			return null;
 		}
-		if (scope.scheduleFingerprint !== scheduleFingerprint) {
+		if (!allowStale && scope.scheduleFingerprint !== scheduleFingerprint) {
 			return null;
 		}
 
@@ -483,8 +504,9 @@ export class IRCalendarDayIndexService {
 			return false;
 		}
 
+		const slices = await this.resolveSlicesForDateKeys(cacheKey, scope, dateKeys);
 		for (const dateKey of dateKeys) {
-			const slice = scope.slices[dateKey];
+			const slice = slices[dateKey];
 			if (!Array.isArray(slice)) {
 				return false;
 			}
@@ -550,6 +572,23 @@ export class IRCalendarDayIndexService {
 		return getPluginPaths(this.app).cache.incrementalReading.irCalendarDayIndex;
 	}
 
+	private getShardRoot(): string {
+		return getPluginPaths(this.app).cache.incrementalReading
+			.irCalendarDayIndexShards;
+	}
+
+	private shardDirForCacheKey(cacheKey: string): string {
+		const safe = String(cacheKey || "")
+			.trim()
+			.replace(/[^a-zA-Z0-9._-]+/g, "_")
+			.slice(0, 160);
+		return `${this.getShardRoot()}/${safe || "_default"}`;
+	}
+
+	private monthShardPath(cacheKey: string, monthKey: string): string {
+		return `${this.shardDirForCacheKey(cacheKey)}/${monthKey}.json`;
+	}
+
 	private createEmptyStore(): IRCalendarDayIndexStore {
 		return {
 			version: IR_CALENDAR_DAY_INDEX_VERSION,
@@ -585,6 +624,7 @@ export class IRCalendarDayIndexService {
 			daySummaries,
 			monthSummaries,
 			slices,
+			slicesSharded: raw.slicesSharded === true,
 		};
 	}
 
@@ -597,7 +637,10 @@ export class IRCalendarDayIndexService {
 			typeof candidate.version === "string" && candidate.version.trim()
 				? candidate.version.trim()
 				: "";
-		if (version !== IR_CALENDAR_DAY_INDEX_VERSION) {
+		if (
+			version !== IR_CALENDAR_DAY_INDEX_VERSION &&
+			version !== IR_CALENDAR_DAY_INDEX_LEGACY_INLINE_VERSION
+		) {
 			return this.createEmptyStore();
 		}
 		const scopes: Record<string, IRCalendarDayIndexScope> = {};
@@ -619,6 +662,121 @@ export class IRCalendarDayIndexService {
 					? candidate.lastUpdated
 					: new Date().toISOString(),
 			scopes,
+		};
+	}
+
+	/**
+	 * 解析优先日切片：内存/内联优先；否则按月读 shard 并回填内存 scope。
+	 */
+	private async resolveSlicesForDateKeys(
+		cacheKey: string,
+		scope: IRCalendarDayIndexScope,
+		dateKeys: string[],
+	): Promise<Record<string, SerializedDayScheduleItem[]>> {
+		const needed = Array.from(
+			new Set(dateKeys.map((key) => String(key || "").trim()).filter(Boolean)),
+		);
+		if (needed.length === 0) {
+			return {};
+		}
+
+		const result: Record<string, SerializedDayScheduleItem[]> = {};
+		const missing: string[] = [];
+		for (const dateKey of needed) {
+			if (Object.prototype.hasOwnProperty.call(scope.slices, dateKey)) {
+				result[dateKey] = scope.slices[dateKey] || [];
+			} else {
+				missing.push(dateKey);
+			}
+		}
+		if (missing.length === 0) {
+			return result;
+		}
+
+		const monthKeys = Array.from(
+			new Set(missing.map((dateKey) => toCalendarMonthKey(dateKey))),
+		);
+		for (const monthKey of monthKeys) {
+			const monthSlices = await this.readMonthShard(cacheKey, monthKey);
+			if (!monthSlices) {
+				continue;
+			}
+			for (const [dateKey, items] of Object.entries(monthSlices)) {
+				scope.slices[dateKey] = items;
+			}
+		}
+		for (const dateKey of missing) {
+			result[dateKey] = scope.slices[dateKey] || [];
+		}
+		return result;
+	}
+
+	private async readMonthShard(
+		cacheKey: string,
+		monthKey: string,
+	): Promise<Record<string, SerializedDayScheduleItem[]> | null> {
+		const path = this.monthShardPath(cacheKey, monthKey);
+		try {
+			const adapter = this.app.vault.adapter;
+			if (!(await adapter.exists(path))) {
+				return null;
+			}
+			const raw = JSON.parse(await adapter.read(path)) as {
+				slices?: Record<string, SerializedDayScheduleItem[]>;
+			};
+			if (!raw?.slices || typeof raw.slices !== "object") {
+				return null;
+			}
+			return raw.slices;
+		} catch (error) {
+			logger.debug(
+				"[IRCalendarDayIndexService] read month shard failed",
+				{ path, error },
+			);
+			return null;
+		}
+	}
+
+	private async writeMonthShardsForScope(
+		cacheKey: string,
+		scope: IRCalendarDayIndexScope,
+	): Promise<void> {
+		const byMonth = new Map<string, Record<string, SerializedDayScheduleItem[]>>();
+		for (const [dateKey, items] of Object.entries(scope.slices || {})) {
+			const monthKey = toCalendarMonthKey(dateKey);
+			if (!monthKey) {
+				continue;
+			}
+			const bucket = byMonth.get(monthKey) || {};
+			bucket[dateKey] = items;
+			byMonth.set(monthKey, bucket);
+		}
+		const adapter = this.app.vault.adapter;
+		for (const [monthKey, slices] of byMonth.entries()) {
+			const path = this.monthShardPath(cacheKey, monthKey);
+			await DirectoryUtils.ensureDirForFile(adapter, path);
+			await adapter.write(
+				path,
+				JSON.stringify({
+					version: IR_CALENDAR_DAY_INDEX_VERSION,
+					cacheKey,
+					monthKey,
+					slices,
+				}),
+			);
+		}
+	}
+
+	private toPersistedScope(scope: IRCalendarDayIndexScope): IRCalendarDayIndexScope {
+		// 主清单只留摘要/热力；切片正文在按月 shard，避免单文件随历史日膨胀。
+		return {
+			settingsFingerprint: scope.settingsFingerprint,
+			scheduleFingerprint: scope.scheduleFingerprint,
+			savedAt: scope.savedAt,
+			daySummaries: scope.daySummaries,
+			monthSummaries: scope.monthSummaries,
+			slices: {},
+			slicesSharded: true,
 		};
 	}
 
@@ -717,20 +875,35 @@ export class IRCalendarDayIndexService {
 		}
 		this.pendingScopeWrites.clear();
 
+		const persistedScopes: Record<string, IRCalendarDayIndexScope> = {};
+		for (const [cacheKey, scope] of Object.entries(nextScopes)) {
+			persistedScopes[cacheKey] = this.toPersistedScope(scope);
+		}
 		const nextStore: IRCalendarDayIndexStore = {
 			...store,
 			version: IR_CALENDAR_DAY_INDEX_VERSION,
 			lastUpdated: new Date().toISOString(),
 			scopes: nextScopes,
 		};
+		const diskStore: IRCalendarDayIndexStore = {
+			...nextStore,
+			scopes: persistedScopes,
+		};
 
 		const previousWrite = this.inflightStoreWrite ?? Promise.resolve();
 		const writePromise = previousWrite
 			.catch(() => undefined)
 			.then(async () => {
+				for (const [cacheKey, scope] of Object.entries(nextScopes)) {
+					await this.writeMonthShardsForScope(cacheKey, scope);
+				}
 				const diskPath = this.getDiskPath();
 				await DirectoryUtils.ensureDirForFile(this.app.vault.adapter, diskPath);
-				await this.app.vault.adapter.write(diskPath, JSON.stringify(nextStore));
+				await this.app.vault.adapter.write(
+					diskPath,
+					JSON.stringify(diskStore),
+				);
+				// 内存保留完整 slices，供本会话继续 hydrate。
 				this.store = nextStore;
 				this.storeLoaded = true;
 			});

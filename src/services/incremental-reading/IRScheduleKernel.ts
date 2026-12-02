@@ -30,20 +30,21 @@ import type { IREpubBookmarkTask } from "./IREpubBookmarkTaskService";
 import { IREpubBookmarkTaskService } from "./IREpubBookmarkTaskService";
 import { applyLoadDeferralsFromPlan } from "./IRLoadDeferService";
 import { admitPendingFolderSubscriptionChunks, isFolderSubscriptionChunkPendingAdmission } from "./IRFolderSubscriptionAdmissionService";
+import { resolveEffectiveFlowStretchPercent } from "./ir-schedule-strategy";
+import { applyTagGroupPriorityBiasesToItems } from "./ir-tag-group-priority-bias";
 import type { IRPdfBookmarkTask } from "./IRPdfBookmarkTaskService";
 import { IRPdfBookmarkTaskService } from "./IRPdfBookmarkTaskService";
 import { IRPlanGeneratorService } from "./IRPlanGeneratorService";
 import { extractReadingPointDisplayName } from "./IRReadingPointTitle";
 import { getSharedIRScheduleIndexService } from "./IRScheduleIndexService";
 import { IRStorageService } from "./IRStorageService";
-import {
-	IRTagGroupService,
-	computeTagGroupPriorityBias,
-} from "./IRTagGroupService";
+import { IRTagGroupService } from "./IRTagGroupService";
 import { getIncrementalReadingPlugin } from "./ir-runtime";
 
 export type ScheduleRecomputeReason =
 	| "complete_block"
+	/** 月历强化 / 正常 / 放缓（安排推进，非阅读完成）。 */
+	| "schedule_menu"
 	| "change_priority"
 	| "load_defer"
 	| "manual_reschedule"
@@ -112,6 +113,7 @@ export interface IRPlannedScheduleItem {
 	priority: number;
 	intervalDays: number;
 	scheduleStatus: string;
+	doneReason?: "archived" | "removed" | "completed";
 	nextRepDate: number;
 	nextReviewDate: Date | null;
 	/**
@@ -268,9 +270,10 @@ function buildExplanation(input: {
 	memoryPrioritySignal?: number;
 	intervalDays?: number;
 	linkedCardCount?: number;
-	stats?: { impressions?: number };
+	stats?: { impressions?: number; lastShownAt?: number };
 	nowMs: number;
 	manualSchedulePinnedDateKey?: string;
+	agingStrength?: "low" | "medium" | "high";
 }): IRScheduleExplanation {
 	const scoreBreakdown = new IRCognitiveProfileService().computeProfile(input);
 	const overdueDays =
@@ -317,10 +320,10 @@ function buildExplanation(input: {
 		)} / 难度 ${scoreBreakdown.difficultyScore.toFixed(1)}`,
 	);
 	if (hasScheduledDate) {
-		secondaryReasons.push("已有明确复习日期");
+		secondaryReasons.push("已有明确下次出现日");
 	}
 	if (hasManualSchedule) {
-		secondaryReasons.push("用户手动固定了复习日期");
+		secondaryReasons.push("用户手动固定了排期日");
 	}
 
 	return {
@@ -612,14 +615,22 @@ export class IRScheduleKernel {
 			if (!item) continue;
 			candidates.push(item);
 		}
-		await this.applyTagGroupPriorityBiases(candidates, planningSettings);
+		await applyTagGroupPriorityBiasesToItems(
+			candidates,
+			planningSettings,
+			this.tagGroupService,
+		);
 		const horizonDays = this.resolveHorizonDays(options);
+		const effectiveFlowStretch = resolveEffectiveFlowStretchPercent(
+			planningSettings.flowStretchPercent,
+			planningSettings.autoPostponeStrategy,
+		);
 		const generated = this.planGenerator.generatePlan(candidates, {
 			horizonDays,
 			dailyBudgetMinutes: planningSettings.dailyTimeBudgetMinutes ?? 45,
 			enableInterleaving: planningSettings.interleaveMode !== false,
 			maxConsecutiveSameTopic: planningSettings.maxConsecutiveSameTopic ?? 3,
-			flowStretchPercent: planningSettings.flowStretchPercent,
+			flowStretchPercent: effectiveFlowStretch,
 			enableLoadBasedDefer: planningSettings.enableLoadBasedDefer,
 			maxEstimatedMinutesPerItem: planningSettings.maxEstimatedMinutesPerItem,
 			dailyReadingPointCap: planningSettings.dailyReadingPointCap,
@@ -759,7 +770,15 @@ export class IRScheduleKernel {
 
 		const planningSettings = this.getPlanningSettingsSnapshot();
 		const horizonDays = this.resolveHorizonDays(options);
-		await this.applyTagGroupPriorityBiases(flatItems, planningSettings);
+		await applyTagGroupPriorityBiasesToItems(
+			flatItems,
+			planningSettings,
+			this.tagGroupService,
+		);
+		const effectiveFlowStretch = resolveEffectiveFlowStretchPercent(
+			planningSettings.flowStretchPercent,
+			planningSettings.autoPostponeStrategy,
+		);
 		const generated = this.planGenerator.generatePlan(
 			flatItems.filter(
 				(item) => !this.isInactiveScheduleStatus(item.scheduleStatus),
@@ -769,7 +788,7 @@ export class IRScheduleKernel {
 				dailyBudgetMinutes: planningSettings.dailyTimeBudgetMinutes ?? 45,
 				enableInterleaving: planningSettings.interleaveMode !== false,
 				maxConsecutiveSameTopic: planningSettings.maxConsecutiveSameTopic ?? 3,
-				flowStretchPercent: planningSettings.flowStretchPercent,
+				flowStretchPercent: effectiveFlowStretch,
 				enableLoadBasedDefer: planningSettings.enableLoadBasedDefer,
 				maxEstimatedMinutesPerItem: planningSettings.maxEstimatedMinutesPerItem,
 				dailyReadingPointCap: planningSettings.dailyReadingPointCap,
@@ -900,54 +919,6 @@ export class IRScheduleKernel {
 		};
 	}
 
-	private async applyTagGroupPriorityBiases(
-		items: IRPlannedScheduleItem[],
-		planningSettings: IRAdvancedScheduleSettings,
-	): Promise<void> {
-		if (planningSettings.enableTagGroupPrior === false || items.length === 0) {
-			for (const item of items) {
-				item.tagGroupPriorityBias = 0;
-			}
-			return;
-		}
-
-		const uniqueGroupIds = Array.from(
-			new Set(
-				items
-					.map((item) => String(item.tagGroupId || "default").trim())
-					.filter((groupId) => groupId && groupId !== "default"),
-			),
-		);
-		const biasByGroup = new Map<string, number>();
-		await Promise.all(
-			uniqueGroupIds.map(async (groupId) => {
-				const profile = await this.tagGroupService.getProfile(groupId);
-				biasByGroup.set(
-					groupId,
-					computeTagGroupPriorityBias(profile, {
-						groupId,
-						defaultIntervalFactor: planningSettings.defaultIntervalFactor,
-					}),
-				);
-			}),
-		);
-
-		for (const item of items) {
-			const groupId = String(item.tagGroupId || "default").trim() || "default";
-			const bias = biasByGroup.get(groupId) ?? 0;
-			item.tagGroupPriorityBias = bias;
-			item.explanation.secondaryReasons =
-				item.explanation.secondaryReasons.filter(
-					(reason) => !reason.startsWith("标签组倾向 "),
-				);
-			if (Math.abs(bias) >= 0.05) {
-				item.explanation.secondaryReasons.push(
-					`标签组倾向 ${bias > 0 ? "+" : ""}${bias.toFixed(2)}`,
-				);
-			}
-		}
-	}
-
 	private belongsToTargetDecks(
 		chunk: IRChunkFileData,
 		targetIdentifiers: Set<string>,
@@ -1045,6 +1016,7 @@ export class IRScheduleKernel {
 			priority: chunk.priorityUi ?? chunk.priorityEff ?? 5,
 			intervalDays: Number(chunk.intervalDays ?? 1),
 			scheduleStatus,
+			doneReason: chunk.doneReason,
 			nextRepDate,
 			nextReviewDate,
 			committedNextRepDate: nextRepDate > 0 ? nextRepDate : undefined,
@@ -1069,6 +1041,7 @@ export class IRScheduleKernel {
 				stats: chunk.stats,
 				nowMs,
 				manualSchedulePinnedDateKey: sequenceMeta.manualSchedulePinnedDateKey,
+				agingStrength: this.getPlanningSettingsSnapshot().agingStrength,
 			}),
 		};
 	}
@@ -1186,6 +1159,7 @@ export class IRScheduleKernel {
 			priority: Number(task.priorityUi ?? task.priorityEff ?? 5),
 			intervalDays: Number(task.intervalDays ?? 1),
 			scheduleStatus,
+			doneReason: task.doneReason,
 			nextRepDate,
 			nextReviewDate,
 			committedNextRepDate: nextRepDate > 0 ? nextRepDate : undefined,
@@ -1210,6 +1184,7 @@ export class IRScheduleKernel {
 				stats: task.stats,
 				nowMs,
 				manualSchedulePinnedDateKey: sequenceMeta.manualSchedulePinnedDateKey,
+				agingStrength: this.getPlanningSettingsSnapshot().agingStrength,
 			}),
 		};
 	}
@@ -1271,6 +1246,7 @@ export class IRScheduleKernel {
 			priority: Number(task.priorityUi ?? task.priorityEff ?? 5),
 			intervalDays: Number(task.intervalDays ?? 1),
 			scheduleStatus,
+			doneReason: task.doneReason,
 			nextRepDate,
 			nextReviewDate,
 			committedNextRepDate: nextRepDate > 0 ? nextRepDate : undefined,
@@ -1295,6 +1271,7 @@ export class IRScheduleKernel {
 				stats: task.stats,
 				nowMs,
 				manualSchedulePinnedDateKey: sequenceMeta.manualSchedulePinnedDateKey,
+				agingStrength: this.getPlanningSettingsSnapshot().agingStrength,
 			}),
 		};
 	}

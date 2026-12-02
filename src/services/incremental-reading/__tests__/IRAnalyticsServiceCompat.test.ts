@@ -195,26 +195,6 @@ describe("IRAnalyticsService migrated point compatibility", () => {
 			actionExtracts: 5,
 			actionNotesWritten: 2,
 		});
-		expect(snapshot.sourceBreakdown).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({
-					label: "PDF 分析点",
-					sourceKind: "pdf",
-					materialType: "pdf",
-					itemCount: 1,
-					activeCount: 1,
-					notesWritten: 1,
-				}),
-				expect.objectContaining({
-					label: "EPUB 分析点",
-					sourceKind: "epub",
-					materialType: "epub",
-					itemCount: 1,
-					activeCount: 1,
-					notesWritten: 1,
-				}),
-			]),
-		);
 		expect(snapshot.materialTypeBreakdown.totalPoints).toBe(2);
 		expect(snapshot.materialTypeBreakdown.slices).toEqual(
 			expect.arrayContaining([
@@ -297,18 +277,13 @@ describe("IRAnalyticsService migrated point compatibility", () => {
 			days: 14,
 		});
 
-		expect(snapshot.sourceBreakdown).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({
-					label: "Chunk Source",
-					sourceKind: "markdown",
-					notesWritten: 1,
-				}),
-			]),
-		);
+		expect(snapshot.overview).toMatchObject({
+			notesWritten: 1,
+			actionNotesWritten: 1,
+		});
 	});
 
-	it("counts multiple chunk-level associated note paths in analytics overview and source breakdown", async () => {
+	it("counts multiple chunk-level associated note paths in analytics overview", async () => {
 		const v2Paths = getV2Paths("");
 		const { app } = createMemoryApp({
 			initialFiles: {
@@ -377,14 +352,5 @@ describe("IRAnalyticsService migrated point compatibility", () => {
 			notesWritten: 2,
 			actionNotesWritten: 2,
 		});
-		expect(snapshot.sourceBreakdown).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({
-					label: "Chunk Source",
-					sourceKind: "markdown",
-					notesWritten: 2,
-				}),
-			]),
-		);
 	});
 });

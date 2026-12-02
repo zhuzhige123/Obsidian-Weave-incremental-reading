@@ -12,6 +12,7 @@ import {
 } from "../../types/ir-types";
 import { getTaskTopicId } from "../../utils/ir-topic-compat";
 import { remapVaultPath } from "../../utils/ir-vault-path-remap";
+import { formatLocalDateKey } from "../../utils/ir-local-date-key";
 import { logger } from "../../utils/logger";
 import { buildEpubChapterResumeLink } from "../epub-integration/epub-chapter-locate";
 import { getIrEpubStorageService } from "../epub-integration/ir-epub-storage-access";
@@ -37,6 +38,9 @@ export interface IREpubBookmarkTask {
 	resumeCfi?: string;
 	resumeUpdatedAt?: number;
 	status: IRBlockStatus;
+	/** Completion reason when status is done/removed (point schedule mirror). */
+	doneReason?: "archived" | "removed" | "completed";
+	doneAt?: number;
 	priorityUi: number;
 	priorityEff: number;
 	intervalDays: number;
@@ -247,6 +251,11 @@ export class IREpubBookmarkTaskService {
 			title: normalizedTask.title,
 			tags: normalizedTask.tags,
 			status: normalizedTask.status,
+			doneReason: normalizedTask.doneReason ?? null,
+			doneAt:
+				typeof normalizedTask.doneAt === "number"
+					? normalizedTask.doneAt
+					: null,
 			priorityUi: normalizedTask.priorityUi,
 			priorityEff: normalizedTask.priorityEff,
 			intervalDays: normalizedTask.intervalDays,
@@ -592,6 +601,8 @@ export class IREpubBookmarkTaskService {
 		await this.persistTask({
 			...existing,
 			status: block.status,
+			doneReason: block.doneReason,
+			doneAt: block.doneAt,
 			priorityUi: block.priorityUi,
 			priorityEff: block.priorityEff,
 			intervalDays: block.intervalDays,
@@ -658,7 +669,7 @@ export class IREpubBookmarkTaskService {
 		stats.lastInteraction = Date.now();
 		stats.lastShownAt = Date.now();
 
-		const todayStr = new Date().toISOString().slice(0, 10);
+		const todayStr = formatLocalDateKey();
 		if (stats.todayShownDate === todayStr) {
 			stats.todayShownCount = (stats.todayShownCount || 0) + 1;
 		} else {
@@ -762,6 +773,8 @@ export class IREpubBookmarkTaskService {
 			blockId: task.id,
 			contentHash: "",
 			status: task.status,
+			doneReason: task.doneReason,
+			doneAt: task.doneAt,
 			priorityUi: task.priorityUi,
 			priorityEff: task.priorityEff,
 			intervalDays: task.intervalDays,

@@ -659,6 +659,14 @@ export function buildLegacyPdfTaskFromPointSnapshot(
 				? locator.annotationId
 				: undefined,
 		status: snapshot.point.schedule.status as IRPdfBookmarkTask["status"],
+		doneReason:
+			snapshot.point.schedule.doneReason === "archived" ||
+			snapshot.point.schedule.doneReason === "removed" ||
+			snapshot.point.schedule.doneReason === "completed"
+				? snapshot.point.schedule.doneReason
+				: undefined,
+		doneAt:
+			toTimestamp(snapshot.point.schedule.lastReviewedAt || null) || undefined,
 		priorityUi: Number(snapshot.point.schedule.manualPriority || 0),
 		priorityEff: Number(snapshot.point.schedule.priorityScore || 0),
 		intervalDays: Number(snapshot.point.schedule.intervalDays || 0),
@@ -698,6 +706,14 @@ export function buildLegacyEpubTaskFromPointSnapshot(
 			typeof locator.resumeCfi === "string" ? locator.resumeCfi : undefined,
 		resumeUpdatedAt: toTimestamp(snapshot.point.timestamps.lastInteractionAt),
 		status: snapshot.point.schedule.status as IREpubBookmarkTask["status"],
+		doneReason:
+			snapshot.point.schedule.doneReason === "archived" ||
+			snapshot.point.schedule.doneReason === "removed" ||
+			snapshot.point.schedule.doneReason === "completed"
+				? snapshot.point.schedule.doneReason
+				: undefined,
+		doneAt:
+			toTimestamp(snapshot.point.schedule.lastReviewedAt || null) || undefined,
 		priorityUi: Number(snapshot.point.schedule.manualPriority || 0),
 		priorityEff: Number(snapshot.point.schedule.priorityScore || 0),
 		intervalDays: Number(snapshot.point.schedule.intervalDays || 0),

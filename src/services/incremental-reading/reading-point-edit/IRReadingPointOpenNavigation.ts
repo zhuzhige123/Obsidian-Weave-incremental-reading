@@ -10,7 +10,6 @@ import {
 	getCanvasNodeIdFromSourceLink,
 	getCanvasSourceNodeRectFromSourceLink,
 } from "../../ui/canvas-source-locate";
-import { getSharedMarkdownBlockFocusModeService } from "../../ui/MarkdownBlockFocusModeService";
 import type { ScheduleItem } from "../IRCalendarScheduleItem";
 import { getSharedIRPointStorageService } from "../IRPointStorageService";
 import { resolveScheduleItemWebUrl } from "../ir-web-reading-point";
@@ -97,30 +96,19 @@ export async function openParsedReadingTargetLink(
 		return await openObsidianWebUrl(app, parsed.webUrl);
 	}
 
-	const opened = await openResumeLink(app, parsed.resumeLink || fallbackLink);
-	if (opened) {
-		void getSharedMarkdownBlockFocusModeService(app).applyForParsedReadingTarget(
-			parsed,
-		);
-	}
-	return opened;
+	return await openResumeLink(app, parsed.resumeLink || fallbackLink);
 }
 
-/** Open a resume link and optionally apply markdown block focus when enabled. */
+/**
+ * Open a resume link in the native Markdown editor.
+ * Block focus mode is global (settings toggle) and must not be tied to IR open.
+ */
 export async function openResolvedResumeLinkWithMarkdownFocus(
 	app: App,
 	rawLink: string,
-	contextPath = "",
+	_contextPath = "",
 ): Promise<boolean> {
-	const opened = await openResumeLink(app, rawLink);
-	if (!opened) {
-		return false;
-	}
-	const parsed = parseReadingTargetInput(app, rawLink, contextPath);
-	void getSharedMarkdownBlockFocusModeService(app).applyForParsedReadingTarget(
-		parsed,
-	);
-	return true;
+	return await openResumeLink(app, rawLink);
 }
 
 async function openCanvasReadingTarget(

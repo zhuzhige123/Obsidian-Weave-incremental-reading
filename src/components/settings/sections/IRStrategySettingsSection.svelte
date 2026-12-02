@@ -3,14 +3,9 @@
   import type { IncrementalReadingSettings } from '../../../types/plugin-settings.d';
   import ObsidianSettingToggle from '../components/ObsidianSettingToggle.svelte';
   import ObsidianSettingSlider from '../components/ObsidianSettingSlider.svelte';
-  import ObsidianSettingDropdown from '../components/ObsidianSettingDropdown.svelte';
-
-  type StrategyOption = { id: string; label: string; desc: string };
 
   interface Props {
     settings: { incrementalReading?: IncrementalReadingSettings };
-    strategyOptions: StrategyOption[];
-    handleStrategyDropdownChange: (value: string) => void;
     handleFlowStretchChange: (value: number) => void;
     handleLoadBasedDeferChange: (enabled: boolean) => void;
     handleHorizonSmoothingChange: (enabled: boolean) => void;
@@ -18,14 +13,11 @@
     handleMaxAppearancesChange: (value: number) => void;
     showSection?: boolean;
     strategyTitle?: string;
-    strategyLabel?: string;
     maxAppearancesLabel?: string;
   }
 
   let {
     settings,
-    strategyOptions,
-    handleStrategyDropdownChange,
     handleFlowStretchChange,
     handleLoadBasedDeferChange,
     handleHorizonSmoothingChange,
@@ -33,36 +25,23 @@
     handleMaxAppearancesChange,
     showSection = true,
     strategyTitle,
-    strategyLabel,
     maxAppearancesLabel
   }: Props = $props();
 
   let t = $derived($tr);
-  const strategyDropdownOptions = $derived(
-    strategyOptions.map((opt) => ({ id: opt.id, label: opt.label })),
-  );
 </script>
 
 {#if showSection}
 <div class="settings-group">
-  <h4 class="group-title with-accent-bar accent-purple">{strategyTitle ?? t('irSettings.strategyTitle')} <span class="badge">v3.0</span></h4>
+  <h4 class="group-title with-accent-bar accent-purple">{strategyTitle ?? t('irSettings.strategyTitle')}</h4>
 
   <div class="group-content">
-    <ObsidianSettingDropdown
-      name={strategyLabel ?? t('irSettings.strategyLabel')}
-      desc={t('irSettings.strategyDesc')}
-      options={strategyDropdownOptions}
-      value={settings.incrementalReading?.scheduleStrategy ?? 'processing'}
-      onChange={handleStrategyDropdownChange}
+    <ObsidianSettingToggle
+      name={t('irSettings.enableLoadDeferLabel')}
+      desc={t('irSettings.enableLoadDeferDesc')}
+      value={settings.incrementalReading?.enableLoadBasedDefer !== false}
+      onChange={handleLoadBasedDeferChange}
     />
-
-    <div class="strategy-hint">
-      {#if settings.incrementalReading?.scheduleStrategy === 'reading-list'}
-        {t('irSettings.strategyHintReadingList')}
-      {:else}
-        {t('irSettings.strategyHintProcessing')}
-      {/if}
-    </div>
 
     <ObsidianSettingSlider
       name={t('irSettings.flowStretchLabel')}
@@ -74,13 +53,6 @@
       disabled={settings.incrementalReading?.enableLoadBasedDefer === false}
       onChange={handleFlowStretchChange}
       formatValue={(value) => `${value}%`}
-    />
-
-    <ObsidianSettingToggle
-      name={t('irSettings.enableLoadDeferLabel')}
-      desc={t('irSettings.enableLoadDeferDesc')}
-      value={settings.incrementalReading?.enableLoadBasedDefer !== false}
-      onChange={handleLoadBasedDeferChange}
     />
 
     <ObsidianSettingToggle
@@ -102,46 +74,21 @@
       formatValue={(value) => `${value}${t('irSettings.unitDays')}`}
     />
 
-    {#if settings.incrementalReading?.scheduleStrategy !== 'reading-list'}
-      <ObsidianSettingSlider
-        name={maxAppearancesLabel ?? t('irSettings.maxAppearancesLabel')}
-        desc={t('irSettings.maxAppearancesDesc')}
-        min={1}
-        max={5}
-        step={1}
-        value={settings.incrementalReading?.maxAppearancesPerDay ?? 2}
-        onChange={handleMaxAppearancesChange}
-        formatValue={(value) => `${value}${t('irSettings.unitTimes')}`}
-      />
-    {/if}
+    <ObsidianSettingSlider
+      name={maxAppearancesLabel ?? t('irSettings.maxAppearancesLabel')}
+      desc={t('irSettings.maxAppearancesDesc')}
+      min={1}
+      max={5}
+      step={1}
+      value={settings.incrementalReading?.maxAppearancesPerDay ?? 2}
+      onChange={handleMaxAppearancesChange}
+      formatValue={(value) => `${value}${t('irSettings.unitTimes')}`}
+    />
   </div>
 </div>
 {/if}
 
 <style>
-  .badge {
-    display: inline-block;
-    padding: calc(var(--size-2-1) * 0.5) var(--size-2-2);
-    font-size: var(--ir-font-caption, var(--font-ui-smaller));
-    font-weight: 600;
-    background: var(--interactive-accent);
-    color: var(--text-on-accent);
-    border-radius: var(--ir-radius-s, var(--radius-s));
-    margin-left: var(--size-4-2);
-    vertical-align: middle;
-    line-height: 1.2;
-  }
-
-  .strategy-hint {
-    padding: var(--size-4-2) var(--size-4-3);
-    margin: var(--size-4-2) 0;
-    background: var(--background-secondary);
-    border-radius: var(--ir-radius-s, var(--radius-s));
-    font-size: var(--ir-font-desc, var(--font-ui-smaller));
-    color: var(--text-muted);
-    line-height: var(--line-height-normal);
-  }
-
   :global(.weave-settings .accent-purple) {
     --accent-color: #8b5cf6;
   }

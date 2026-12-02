@@ -30,6 +30,11 @@ export interface ParagraphWorkbenchSession {
 	queueTotal?: number;
 }
 
+export interface ParagraphWorkbenchRoamScopeInput {
+	includeFolders?: string[];
+	excludeFolders?: string[];
+}
+
 export interface ParagraphWorkbenchOpenInput {
 	sourceType: ParagraphWorkbenchSourceType;
 	sourcePath: string;
@@ -40,6 +45,18 @@ export interface ParagraphWorkbenchOpenInput {
 	canvasNodeId?: string;
 	/** EPUB-only: CFI range for initial paragraph anchor. */
 	epubCfi?: string;
+	/**
+	 * Entry context scope for this session (right-click folder / file).
+	 * Random roam never auto-adds reading points.
+	 */
+	roamScope?: ParagraphWorkbenchRoamScopeInput;
+	/**
+	 * When true, start in context roam mode (header prev/next use roam).
+	 * Prefer {@link roamMode} when set.
+	 */
+	roamNavigation?: boolean;
+	/** Explicit roam mode on open (`off` | `context` | `vault`). */
+	roamMode?: "off" | "context" | "vault";
 }
 
 /** Prefill payload for AddReadingTargetModal from the current workbench segment. */
@@ -59,7 +76,6 @@ export interface ParagraphWorkbenchDisplay {
 	topicName?: string;
 	queueDone?: number;
 	queueTotal?: number;
-	postponeMinutes?: number;
 }
 
 export interface EpubParagraphWorkbenchSnapshot {

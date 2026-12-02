@@ -25,6 +25,10 @@ import {
 	blockReferencesObsidianId,
 	buildObsidianEmbedBlockWikiLink,
 } from "../paragraph-workbench/paragraph-block-reference";
+import {
+	clampParagraphPriorityUi,
+	PARAGRAPH_PRIORITY_UI_DEFAULT,
+} from "../paragraph-workbench/paragraph-reading-shell";
 import { ensureCanvasReadingTargetScheduled } from "./IRReadingTargetCanvas";
 import { resolveReadingTargetSchedulePin } from "./IRReadingTargetScheduleDate";
 import type {
@@ -39,6 +43,10 @@ import { ensureVaultReadingTargetScheduled } from "./IRReadingTargetVaultChunk";
 
 function resolveSchedulePin(scheduleDate: Date): IRReadingTargetSchedulePin {
 	return resolveReadingTargetSchedulePin(scheduleDate);
+}
+
+function resolveAddPriorityUi(priorityUi: unknown): number {
+	return clampParagraphPriorityUi(priorityUi, PARAGRAPH_PRIORITY_UI_DEFAULT);
 }
 
 function sanitizeReadingPointFileName(title: string): string {
@@ -166,7 +174,7 @@ export async function applyReadingTargetSchedulePin(
 			sourceSequenceAnchorDateKey: schedulePin.dateKey,
 			...(resumeLink ? { resumeLink } : {}),
 		};
-		await storage.saveChunkData(chunk);
+		await storage.saveChunkData(chunk, { skipScheduleCacheInvalidate: true });
 		return;
 	}
 
@@ -175,7 +183,7 @@ export async function applyReadingTargetSchedulePin(
 		throw new Error("reading-target-schedule-pin-failed");
 	}
 	block.nextReview = new Date(schedulePin.nextRepDate).toISOString();
-	await storage.saveBlock(block);
+	await storage.saveBlock(block, { skipScheduleCacheInvalidate: true });
 
 	const service = getSharedIRPointStorageService(app);
 	await service.initialize();
@@ -354,6 +362,7 @@ export class IRReadingTargetAddService {
 		const anchorPin = schedulePin;
 		const target = input.target;
 		const parentPointId = String(input.parentPointId || "").trim() || null;
+		const priorityUi = resolveAddPriorityUi(input.priorityUi);
 
 		if (target.kind === "pdf-batch" && target.pdfPoints?.length) {
 			const ids: string[] = [];
@@ -374,6 +383,7 @@ export class IRReadingTargetAddService {
 						pdfPath: point.pdfPath,
 						title: this.host.cleanIRReadingPointTitle(point.title) || title,
 						link: point.resumeLink,
+						priorityUi,
 						sourceSequenceGroup: sequenceGroup,
 						sourceSequenceOrder: sequenceGroup ? order : undefined,
 						sourceSequenceLocked: Boolean(sequenceGroup),
@@ -417,6 +427,7 @@ export class IRReadingTargetAddService {
 				pdfPath: target.pdfPath || target.sourceFilePath || "",
 				title,
 				link: target.resumeLink,
+				priorityUi,
 				sourceSequenceLocked: true,
 				sourceSequenceAnchorDateKey: schedulePin.dateKey,
 			});
@@ -475,6 +486,15 @@ export class IRReadingTargetAddService {
 			});
 			if (duplicate) {
 				await storage.addBlocksToDeck(deckId, [duplicate.id]);
+				if (
+					duplicate.priorityUi !== priorityUi ||
+					duplicate.priorityEff !== priorityUi
+				) {
+					await epubService.updateTask(duplicate.id, {
+						priorityUi,
+						priorityEff: priorityUi,
+					});
+				}
 				await applyReadingTargetSchedulePin(
 					this.app,
 					duplicate.id,
@@ -506,6 +526,7 @@ export class IRReadingTargetAddService {
 				title,
 				tocHref: target.epubTocHref || resolvedPath,
 				tocLevel: 1,
+				priorityUi,
 				sourceSequenceLocked: true,
 				sourceSequenceAnchorDateKey: schedulePin.dateKey,
 			});
@@ -588,6 +609,7 @@ export class IRReadingTargetAddService {
 			deckName,
 			schedulePin,
 			canvasTextCandidates: target.canvasTextCandidates,
+			priorityUi: resolveAddPriorityUi(input.priorityUi),
 		});
 
 		let outcome: IRReadingTargetAddOutcome = "created";
@@ -655,6 +677,7 @@ export class IRReadingTargetAddService {
 				scheduleDate: input.scheduleDate,
 				resumeLink: target.webUrl || target.resumeLink,
 				webUrl: target.webUrl,
+				priorityUi: resolveAddPriorityUi(input.priorityUi),
 				storage,
 			},
 		);
@@ -752,7 +775,7 @@ export class IRReadingTargetAddService {
 			deckName,
 			schedulePin,
 			blockId: target.blockId,
-			priorityUi: input.priorityUi,
+			priorityUi: resolveAddPriorityUi(input.priorityUi),
 		});
 
 		let outcome: IRReadingTargetAddOutcome = "created";

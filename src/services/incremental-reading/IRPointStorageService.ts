@@ -53,6 +53,7 @@ import {
 import { remapPointSourcePaths } from "../../utils/ir-vault-path-remap";
 import { normalizeChunkForRuntime } from "../../utils/ir-topic-compat";
 import { logger } from "../../utils/logger";
+import { irdeckPayloadsSemanticallyEqual } from "../../utils/irdeck-sync-merge";
 import { safeReadJson, safeWriteJson } from "../../utils/safe-json-io";
 import { stableStringifyForMerge } from "../../utils/stable-json-stringify";
 import { sanitizeForSync } from "../../utils/sync-safe-filename";
@@ -83,6 +84,7 @@ import {
 	type IRLearningOutcomeStatsSnapshot,
 	resolveOutcomeStatDelta,
 } from "./ir-outcome-contract";
+import { recordSnapshotRead } from "./IRColdStartMetrics";
 import { buildPointFilesIndexRevision } from "./IRScheduleFingerprint";
 
 type AdapterLike = App["vault"]["adapter"];
@@ -376,9 +378,20 @@ export class IRPointStorageService {
 		return this.getV2Paths().ir.scheduleProfiles;
 	}
 
-	/** 新建专题 .irdeck 的默认目录；库内已有专题文件可在任意可见路径。 */
+	/** 运行时规范专题目录：索引刷新 / list / 冷路径只认此目录。 */
 	private getPointsDir(): string {
 		return this.getV2Paths().ir.pointsDir;
+	}
+
+	private isPathInsidePointsDir(absolutePath: string): boolean {
+		const pointsDir = normalizePath(this.getPointsDir());
+		const normalized = normalizePath(String(absolutePath || "").trim());
+		if (!pointsDir || !normalized) {
+			return false;
+		}
+		return (
+			normalized === pointsDir || normalized.startsWith(`${pointsDir}/`)
+		);
 	}
 
 	private getMaterialsDir(): string {
@@ -440,14 +453,14 @@ export class IRPointStorageService {
 			),
 		]);
 
-		await this.normalizePointFileNaming();
-
+		// 命名规范化会逐条 exists/可能迁移，禁止挡日历首屏；改由 verify / 维护路径触发。
 		this.initialized = true;
 	}
 
 	/**
-	 * 启动只读基线：建目录、刷新专题索引。不改写 vault `.irdeck` 真相文件，
-	 * 避免打开 Obsidian 时抬高 mtime 干扰云同步 last-write-wins。
+	 * 启动只读基线：只建目录并加载已有 point-files-index。
+	 * 全库 `.irdeck` 索引刷新改由 {@link IRProjectionRuntime.verifyColdStartCaches}
+	 * 错峰执行，避免与日历首屏壳抢盘。不改写 vault `.irdeck` 真相文件。
 	 */
 	async ensureRuntimeBaseline(): Promise<void> {
 		const inflight = runtimeBaselineByApp.get(this.app);
@@ -460,24 +473,6 @@ export class IRPointStorageService {
 			runtimeBaselineInProgressByApp.set(this.app, true);
 			try {
 				await this.initialize();
-				const pointIndexRefresh = await this.refreshPointFilesIndexFromVault();
-				if (
-					pointIndexRefresh.added > 0 ||
-					pointIndexRefresh.updated > 0 ||
-					pointIndexRefresh.removed > 0
-				) {
-					logger.info(
-						"[IRPointStorageService] 已自动同步库内 .irdeck 专题索引",
-						{
-							scanned: pointIndexRefresh.scanned,
-							topicCount: pointIndexRefresh.topicCount,
-							duplicateTopicGroups: pointIndexRefresh.duplicateTopicGroups,
-							added: pointIndexRefresh.added,
-							updated: pointIndexRefresh.updated,
-							removed: pointIndexRefresh.removed,
-						},
-					);
-				}
 			} finally {
 				runtimeBaselineInProgressByApp.delete(this.app);
 			}
@@ -505,6 +500,8 @@ export class IRPointStorageService {
 
 		const task = (async () => {
 			await this.ensureRuntimeBaseline();
+			// 维护路径再全量对齐专题索引（启动基线已不再扫库）。
+			await this.refreshPointFilesIndexFromVault();
 			const inspection = await this.inspectMigrationStatus();
 			const hasAutoMigrationWork =
 				inspection.pendingEmbeddedSourceCount > 0 ||
@@ -956,11 +953,19 @@ export class IRPointStorageService {
 			updatedAt: new Date().toISOString(),
 		});
 		this.invalidatePointSnapshotListCache();
-		void import("./IRScheduleIndexService").then(
-			({ getSharedIRScheduleIndexService }) => {
-				getSharedIRScheduleIndexService(this.app).invalidate();
-			},
-		);
+		// 动态 import 避免与 ScheduleIndex 循环依赖；必须 await，避免写入后立刻
+		// getScheduleSources 仍命中旧内存壳的竞态。
+		try {
+			const { getSharedIRScheduleIndexService } = await import(
+				"./IRScheduleIndexService"
+			);
+			getSharedIRScheduleIndexService(this.app).invalidate();
+		} catch (error) {
+			logger.debug(
+				"[IRPointStorageService] schedule index invalidate after point-files write failed:",
+				error,
+			);
+		}
 	}
 
 	/**
@@ -1104,10 +1109,30 @@ export class IRPointStorageService {
 	}
 
 	async listPointFileCatalogEntries(): Promise<IRPointFileCatalogEntry[]> {
+		return this.buildPointFileCatalogFromPaths(
+			await this.collectVisibleVaultPointFilePaths(),
+		);
+	}
+
+	/**
+	 * 数据管理专用：全库散落 `.irdeck` 目录（含规范目录外）。
+	 * 禁止进入日历冷启动 / 运行时索引刷新。
+	 */
+	async listScatteredPointFileCatalogEntries(): Promise<
+		IRPointFileCatalogEntry[]
+	> {
+		return this.buildPointFileCatalogFromPaths(
+			await this.collectScatteredVaultPointFilePaths(),
+		);
+	}
+
+	private async buildPointFileCatalogFromPaths(
+		absolutePaths: string[],
+	): Promise<IRPointFileCatalogEntry[]> {
 		await this.initialize();
 		const catalog: IRPointFileCatalogEntry[] = [];
 
-		for (const absolutePath of await this.collectVisibleVaultPointFilePaths()) {
+		for (const absolutePath of absolutePaths) {
 			if (!(await this.isReadablePointFilePath(absolutePath))) {
 				continue;
 			}
@@ -1133,6 +1158,15 @@ export class IRPointStorageService {
 				left.absolutePath.localeCompare(right.absolutePath, "zh-CN") ||
 				left.topicId.localeCompare(right.topicId, "zh-CN"),
 		);
+	}
+
+	/** 公开写入口：走语义 persist（内容未变不抬 mtime）并维护索引。 */
+	async replacePointFileData(
+		absolutePath: string,
+		fileData: IRPointFileData,
+	): Promise<void> {
+		await this.initialize();
+		await this.persistPointFileData(absolutePath, fileData);
 	}
 
 	/** 将磁盘上的 .irdeck 重写为当前 schema 规范结构（用于数据管理迁移）。 */
@@ -1750,8 +1784,59 @@ export class IRPointStorageService {
 
 	async listPointDecks(): Promise<Record<string, IRDeck>> {
 		await this.initialize();
+		const fromIndex = await this.tryListPointDecksFromIndex();
+		if (fromIndex) {
+			return fromIndex;
+		}
 		const catalog = await this.listPointFileCatalogEntries();
 		return this.buildPointDecksFromCatalog(catalog);
+	}
+
+	/**
+	 * 首屏专题目录：只读 point-files-index，禁止逐个打开 .irdeck。
+	 * 索引为空时返回 null，由调用方回退全量 catalog。
+	 */
+	private async tryListPointDecksFromIndex(): Promise<Record<
+		string,
+		IRDeck
+	> | null> {
+		const index = await this.readPointFilesIndex();
+		const files = index.files || [];
+		if (files.length === 0) {
+			return null;
+		}
+
+		const decks: Record<string, IRDeck> = {};
+		for (const entry of files) {
+			const topicId = String(entry?.topicId || "").trim();
+			if (!topicId) {
+				continue;
+			}
+			const topicName =
+				String(entry?.topicName || "").trim() || DEFAULT_TOPIC_NAME;
+			const absolutePath =
+				this.resolveIndexedPointFilePath(entry?.file)?.absolutePath || "";
+			const updatedAt =
+				String(entry?.updatedAt || "").trim() ||
+				String(index.updatedAt || "").trim() ||
+				new Date().toISOString();
+			const deckMeta = this.createDefaultPointDeckRecord(topicName, updatedAt);
+			decks[topicId] = {
+				id: topicId,
+				name: topicName,
+				description: deckMeta.description,
+				icon: deckMeta.icon,
+				color: deckMeta.color,
+				blockIds: [],
+				sourceFiles: [],
+				settings: { ...deckMeta.settings },
+				createdAt: deckMeta.createdAt,
+				updatedAt,
+				archivedAt: deckMeta.archivedAt,
+				path: absolutePath || undefined,
+			};
+		}
+		return Object.keys(decks).length > 0 ? decks : null;
 	}
 
 	async refreshPointFilesIndexFromVault(): Promise<IRPointFilesIndexRefreshResult> {
@@ -2180,19 +2265,36 @@ export class IRPointStorageService {
 				if (!normalizedGroupId) {
 					continue;
 				}
-				nextGroups[normalizedGroupId] = this.cloneTagGroup({
+				const nextGroup = this.cloneTagGroup({
 					...group,
 					id: normalizedGroupId,
 				});
-				const nextProfile = normalizedProfiles[normalizedGroupId] || {
-					...DEFAULT_TAG_GROUP_PROFILE,
-					groupId: normalizedGroupId,
-				};
-				nextProfiles[normalizedGroupId] = this.cloneTagGroupProfile({
-					...nextProfile,
+				const previousGroup = nextGroups[normalizedGroupId];
+				if (
+					!previousGroup ||
+					stableStringifyForMerge(previousGroup) !==
+						stableStringifyForMerge(nextGroup)
+				) {
+					nextGroups[normalizedGroupId] = nextGroup;
+					changed = true;
+				}
+
+				const nextProfile = this.cloneTagGroupProfile({
+					...(normalizedProfiles[normalizedGroupId] || {
+						...DEFAULT_TAG_GROUP_PROFILE,
+						groupId: normalizedGroupId,
+					}),
 					groupId: normalizedGroupId,
 				});
-				changed = true;
+				const previousProfile = nextProfiles[normalizedGroupId];
+				if (
+					!previousProfile ||
+					stableStringifyForMerge(previousProfile) !==
+						stableStringifyForMerge(nextProfile)
+				) {
+					nextProfiles[normalizedGroupId] = nextProfile;
+					changed = true;
+				}
 			}
 
 			if (!changed) {
@@ -3163,16 +3265,46 @@ export class IRPointStorageService {
 				`IR 专题文件路径非法，拒绝写入: ${String(path || "").trim() || "(empty)"}`,
 			);
 		}
-		await this.writeJson(
-			normalizedPath,
-			this.normalizePointFileData(
-				fileData,
-				fileData.topicId,
-				fileData.topicName,
-			),
+		const normalized = this.normalizePointFileData(
+			fileData,
+			fileData.topicId,
+			fileData.topicName,
 		);
+
+		// 语义未变则跳过写盘：调用方常无条件抬 updatedAt，会导致 Easy Sync / Obsidian Sync 假冲突。
+		let existing: IRPointFileData | null = null;
+		try {
+			if (await this.adapter.exists(normalizedPath)) {
+				const raw = await safeReadJson<IRPointFileData>(
+					this.adapter,
+					normalizedPath,
+					this.app,
+				);
+				if (raw) {
+					existing = this.normalizePointFileData(
+						raw,
+						normalized.topicId,
+						normalized.topicName,
+					);
+				}
+			}
+		} catch {
+			existing = null;
+		}
+
+		if (existing && irdeckPayloadsSemanticallyEqual(existing, normalized)) {
+			return;
+		}
+
+		const toWrite: IRPointFileData = {
+			...normalized,
+			updatedAt: existing
+				? new Date().toISOString()
+				: String(normalized.updatedAt || "").trim() || new Date().toISOString(),
+		};
+		await this.writeJson(normalizedPath, toWrite);
 		this.invalidatePointSnapshotListCache();
-		await this.syncPointFileIndexEntryFromData(normalizedPath, fileData);
+		await this.syncPointFileIndexEntryFromData(normalizedPath, toWrite);
 	}
 
 	private async syncPointFileIndexEntryFromData(
@@ -3417,7 +3549,24 @@ export class IRPointStorageService {
 		return this.snapshotListCacheVersion;
 	}
 
-	async listPointSnapshots(): Promise<IRPointSnapshot[]> {
+	/**
+	 * 全量阅读点快照扫描（串行读全部 .irdeck）。
+	 * 打开月历 / bootstrap / ensureReady 热路径禁止调用。
+	 * 调用方须传 reason（maintenance / data-management / migration / test）。
+	 */
+	async listPointSnapshots(options?: {
+		reason?: string;
+	}): Promise<IRPointSnapshot[]> {
+		const reason = String(options?.reason || "unspecified").trim() || "unspecified";
+		if (
+			reason === "bootstrap" ||
+			reason === "calendar-open" ||
+			reason === "ensure-ready"
+		) {
+			logger.warn(
+				`[IRPointStorageService] listPointSnapshots on hot path reason="${reason}" — use lean/day/due indexes`,
+			);
+		}
 		if (!runtimeBaselineInProgressByApp.get(this.app)) {
 			await this.ensureRuntimeBaseline();
 		}
@@ -3433,6 +3582,7 @@ export class IRPointStorageService {
 		this.snapshotListInflight = loadPromise;
 		try {
 			const snapshots = await loadPromise;
+			recordSnapshotRead(snapshots.length);
 			if (requestVersion === this.snapshotListCacheVersion) {
 				this.snapshotListCache = snapshots;
 			}
@@ -4438,6 +4588,15 @@ export class IRPointStorageService {
 			: null;
 	}
 
+	/**
+	 * 后台维护：校正 point-files-index 路径命名（exists / 迁移）。
+	 * 不得在日历首屏 initialize 路径调用。
+	 */
+	async normalizePointFileNamingForMaintenance(): Promise<void> {
+		await this.initialize();
+		await this.normalizePointFileNaming();
+	}
+
 	private async normalizePointFileNaming(): Promise<void> {
 		const index = await this.loadPointFilesIndexSnapshot();
 		if (!Array.isArray(index.files) || index.files.length === 0) {
@@ -4820,7 +4979,64 @@ export class IRPointStorageService {
 		return decks;
 	}
 
+	/**
+	 * 运行时可见专题路径：只认规范 `points/`（+ 索引中仍落在该目录且可读的路径）。
+	 * 全库散落扫描见 {@link collectScatteredVaultPointFilePaths}。
+	 */
 	private async collectVisibleVaultPointFilePaths(): Promise<string[]> {
+		const paths = new Set<string>();
+		const pointsDir = normalizePath(this.getPointsDir());
+
+		try {
+			if (await this.adapter.exists(pointsDir)) {
+				for (const filePath of await this.scanVaultForPointFiles(pointsDir)) {
+					if (this.isPathInsidePointsDir(filePath)) {
+						paths.add(filePath);
+					}
+				}
+			}
+		} catch (error) {
+			logger.debug(
+				"[IRPointStorageService] pointsDir adapter 枚举 .irdeck 失败",
+				error,
+			);
+		}
+
+		// adapter.write 新文件可能尚未被 list；合并索引中仍在 pointsDir 且可读的路径。
+		try {
+			const index = await this.loadPointFilesIndexSnapshot();
+			for (const entry of index.files || []) {
+				const absolutePath = this.resolveIndexedPointFilePath(
+					entry?.file,
+				)?.absolutePath;
+				if (
+					!absolutePath ||
+					!this.isPathInsidePointsDir(absolutePath) ||
+					this.shouldSkipVaultPointFileScanPath(absolutePath)
+				) {
+					continue;
+				}
+				if (await this.isIndexedPointFilePath(absolutePath)) {
+					paths.add(absolutePath);
+				}
+			}
+		} catch (error) {
+			logger.debug(
+				"[IRPointStorageService] 合并 point-files-index 规范目录路径失败",
+				error,
+			);
+		}
+
+		return Array.from(paths).sort((left, right) =>
+			left.localeCompare(right, "zh-CN"),
+		);
+	}
+
+	/**
+	 * 数据管理迁入：全库枚举散落 `.irdeck`（含规范目录外）。
+	 * 不得用于日历冷启动 / 运行时索引刷新。
+	 */
+	async collectScatteredVaultPointFilePaths(): Promise<string[]> {
 		const paths = new Set<string>();
 
 		try {
@@ -4836,32 +5052,7 @@ export class IRPointStorageService {
 			}
 		} catch (error) {
 			logger.debug(
-				"[IRPointStorageService] vault.getFiles() 枚举 .irdeck 失败，回退 adapter 扫描",
-				error,
-			);
-		}
-
-		// adapter.write 写入的新 .irdeck 可能尚未进入 vault.getFiles() 缓存。
-		// 合并索引中仍可在 adapter 读取的路径，避免导入后专题从目录/搜索中消失。
-		try {
-			const index = await this.loadPointFilesIndexSnapshot();
-			for (const entry of index.files || []) {
-				const absolutePath = this.resolveIndexedPointFilePath(
-					entry?.file,
-				)?.absolutePath;
-				if (
-					!absolutePath ||
-					this.shouldSkipVaultPointFileScanPath(absolutePath)
-				) {
-					continue;
-				}
-				if (await this.isIndexedPointFilePath(absolutePath)) {
-					paths.add(absolutePath);
-				}
-			}
-		} catch (error) {
-			logger.debug(
-				"[IRPointStorageService] 合并 point-files-index 可见专题路径失败",
+				"[IRPointStorageService] vault.getFiles() 枚举散落 .irdeck 失败，回退 adapter 扫描",
 				error,
 			);
 		}
@@ -5125,11 +5316,19 @@ export class IRPointStorageService {
 					toIsoString(input.nextRepDate) ??
 					existingPoint?.schedule.nextReviewAt ??
 					null,
-				lastReviewedAt: existingPoint?.schedule.lastReviewedAt ?? null,
+				lastReviewedAt:
+					input.doneAt !== undefined
+						? toIsoString(input.doneAt) ??
+						  existingPoint?.schedule.lastReviewedAt ??
+						  null
+						: existingPoint?.schedule.lastReviewedAt ?? null,
 				intervalDays:
 					input.intervalDays ?? existingPoint?.schedule.intervalDays ?? 0,
 				snoozeUntil: existingPoint?.schedule.snoozeUntil ?? null,
-				doneReason: existingPoint?.schedule.doneReason ?? null,
+				doneReason:
+					input.doneReason !== undefined
+						? input.doneReason
+						: existingPoint?.schedule.doneReason ?? null,
 			},
 			relations: {
 				topicIds:
@@ -5439,6 +5638,10 @@ export class IRPointStorageService {
 				materialTitle: source?.title || title,
 				tags,
 				status: normalizedChunk.scheduleStatus || "new",
+				doneReason: normalizedChunk.doneReason ?? null,
+				...(typeof normalizedChunk.doneAt === "number"
+					? { doneAt: normalizedChunk.doneAt }
+					: {}),
 				priorityUi:
 					typeof normalizedChunk.priorityUi === "number"
 						? normalizedChunk.priorityUi

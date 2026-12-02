@@ -52,10 +52,15 @@ vi.mock("obsidian", () => {
 	class ItemView {
 		public leaf: unknown;
 		public contentEl = createMockContentEl();
+		public containerEl: HTMLDivElement;
 		public app: unknown;
 
 		constructor(leaf: unknown) {
 			this.leaf = leaf;
+			this.containerEl = document.createElement("div");
+			this.containerEl.className = "workspace-leaf-content";
+			this.contentEl.classList.add("view-content");
+			this.containerEl.appendChild(this.contentEl);
 		}
 
 		async setState(): Promise<void> {}
@@ -148,6 +153,32 @@ describe("IRCalendarView", () => {
 		expect(loadComponentAsync).toHaveBeenCalledTimes(2);
 	});
 
+	it("applyFocusDeckFilter updates topic focus without clearing layout remount path", () => {
+		const leaf = {};
+		const workspace = {
+			on: vi.fn(() => ({ name: "layout-change" })),
+			offref: vi.fn(),
+		};
+		const plugin = { app: { workspace } } as any;
+		const view = new IRCalendarView(leaf as any, plugin);
+
+		view.applyFocusDeckFilter({
+			focusDeckId: "deck-2",
+			focusDeckName: "进阶",
+		});
+
+		expect(view.getState()).toEqual({
+			filePath: "",
+			file: "",
+			focusDeckId: "deck-2",
+			focusDeckName: "进阶",
+		});
+
+		view.applyFocusDeckFilter({ focusDeckId: "", focusDeckName: "" });
+		expect(view.getState().focusDeckId).toBe("");
+		expect(view.getState().focusDeckName).toBe("");
+	});
+
 	it("does not mount after the view has closed during plugin-ready wait", async () => {
 		const leaf = {};
 		const workspace = {
@@ -176,6 +207,40 @@ describe("IRCalendarView", () => {
 
 		expect((view as any).component).toBeNull();
 		expect(view.contentEl.querySelector(".error")).toBeNull();
+	});
+
+	it("removes portaled leaf nav-header on close and premium refresh lock", async () => {
+		const leaf = {};
+		const workspace = {
+			on: vi.fn(() => ({ name: "layout-change" })),
+			offref: vi.fn(),
+		};
+		const plugin = { app: { workspace }, dataStorage: {} } as any;
+		const view = new IRCalendarView(leaf as any, plugin);
+		(view as any).app = plugin.app;
+
+		const navHeader = document.createElement("div");
+		navHeader.className = "nav-header calendar-top-tools";
+		view.containerEl.insertBefore(navHeader, view.contentEl);
+		expect(
+			view.containerEl.querySelector(":scope > .nav-header.calendar-top-tools"),
+		).toBe(navHeader);
+
+		(view as any).isOpen = true;
+		await view.onClose();
+		expect(
+			view.containerEl.querySelector(":scope > .nav-header.calendar-top-tools"),
+		).toBeNull();
+
+		const orphan = document.createElement("div");
+		orphan.className = "nav-header calendar-top-tools";
+		view.containerEl.insertBefore(orphan, view.contentEl);
+		(view as any).isOpen = true;
+		vi.spyOn(view as any, "canUseIncrementalReading").mockReturnValue(false);
+		await (view as any).refreshPremiumPresentation();
+		expect(
+			view.containerEl.querySelector(":scope > .nav-header.calendar-top-tools"),
+		).toBeNull();
 	});
 
 	it("calls ensureIRUserWorkspaceReady after plugin ready before mount", async () => {

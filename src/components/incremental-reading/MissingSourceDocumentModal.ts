@@ -8,7 +8,12 @@ export interface MissingSourceDocumentModalOptions {
 	acknowledgeText?: string;
 	removeButtonText?: string;
 	removeDescription?: string;
-	onRemove?: () => Promise<void> | void;
+	/**
+	 * When true (or when removeButtonText / removeDescription is set), show the
+	 * destructive remove action. Clicking it closes the modal immediately and
+	 * resolves as `"remove"`; callers run delete/confirm after the modal is gone.
+	 */
+	showRemoveAction?: boolean;
 }
 
 type MissingSourceDocumentModalResult = "dismiss" | "remove";
@@ -41,7 +46,7 @@ class MissingSourceDocumentModal extends Modal {
 			contentEl.createEl("p", { text: normalized });
 		}
 
-		if (this.options.onRemove) {
+		if (this.shouldShowRemoveAction()) {
 			new Setting(contentEl)
 				.setName(
 					this.options.removeButtonText ||
@@ -59,7 +64,8 @@ class MissingSourceDocumentModal extends Modal {
 						)
 						.setWarning()
 						.onClick(() => {
-							void this.handleRemove();
+							this.finish("remove");
+							this.close();
 						}),
 				);
 		}
@@ -89,13 +95,14 @@ class MissingSourceDocumentModal extends Modal {
 		}
 	}
 
-	private async handleRemove(): Promise<void> {
-		if (!this.options.onRemove) {
-			return;
+	private shouldShowRemoveAction(): boolean {
+		if (this.options.showRemoveAction === true) {
+			return true;
 		}
-		await this.options.onRemove();
-		this.finish("remove");
-		this.close();
+		return Boolean(
+			this.options.removeButtonText?.trim() ||
+				this.options.removeDescription?.trim(),
+		);
 	}
 
 	private finish(result: MissingSourceDocumentModalResult): void {

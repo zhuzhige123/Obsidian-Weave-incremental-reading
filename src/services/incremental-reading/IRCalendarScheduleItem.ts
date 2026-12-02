@@ -14,6 +14,7 @@ import {
 	supportsPointLinkedNotesForScheduleItem,
 } from "./IRLinkedNotePolicy";
 import type { IRPdfBookmarkTask } from "./IRPdfBookmarkTaskService";
+import { normalizeIRPriorityDisplayNumber } from "./IRPriorityDisplay";
 import type { IRProjectedScheduleItem } from "./IRProjectedScheduleSummary";
 import { extractReadingPointDisplayName } from "./IRReadingPointTitle";
 import type { IRScheduleExplanation } from "./IRScheduleKernel";
@@ -43,6 +44,8 @@ export interface ScheduleItem {
 	priority: number;
 	intervalDays: number;
 	scheduleStatus: string;
+	/** Present when status is done/removed (archive / remove). */
+	doneReason?: "archived" | "removed" | "completed";
 	nextRepDate: number;
 	nextReviewDate: Date | null;
 	/** Reading-point creation time (ms epoch). */
@@ -218,6 +221,7 @@ export function buildScheduleItemFromProjectedItem(
 		priority: item.priority,
 		intervalDays: item.intervalDays,
 		scheduleStatus: item.scheduleStatus,
+		doneReason: item.doneReason,
 		nextRepDate: item.nextRepDate,
 		nextReviewDate: item.nextReviewDate,
 		resumeLink: item.resumeLink,
@@ -260,9 +264,13 @@ export function buildScheduleItemFromLegacyBlock(block: IRBlock): ScheduleItem {
 		sourceFile: String(block.filePath || "").trim(),
 		deckId: String(block.deckPath || "").trim() || undefined,
 		...getLegacyBlockAssociatedNoteFields(legacyBlock),
-		priority: Number(block.priorityUi ?? block.priorityEff ?? 5),
+		priority: normalizeIRPriorityDisplayNumber(
+			block.priorityUi ?? block.priorityEff ?? 5,
+			5,
+		),
 		intervalDays: Number(block.interval ?? migrated.intervalDays ?? 1),
 		scheduleStatus: String(block.state || migrated.status || "new"),
+		doneReason: migrated.doneReason,
 		nextRepDate: Number(migrated.nextRepDate || 0),
 		nextReviewDate: migrated.nextRepDate
 			? new Date(migrated.nextRepDate)
@@ -318,9 +326,13 @@ export function buildScheduleItemFromChunkData(
 		associatedNotePath: primaryAssociatedNotePath,
 		associatedNotePaths,
 		associatedNoteScope: primaryAssociatedNotePath ? "point" : undefined,
-		priority: Number(chunk?.priorityUi ?? chunk?.priorityEff ?? 5),
+		priority: normalizeIRPriorityDisplayNumber(
+			chunk?.priorityUi ?? chunk?.priorityEff ?? 5,
+			5,
+		),
 		intervalDays: Number(chunk?.intervalDays ?? 1),
 		scheduleStatus: String(chunk?.scheduleStatus || "new"),
+		doneReason: chunk?.doneReason,
 		nextRepDate,
 		nextReviewDate: nextRepDate > 0 ? new Date(nextRepDate) : null,
 		createdAt: normalizePointTimestampMs(chunk?.createdAt),
@@ -357,9 +369,13 @@ export function buildScheduleItemFromPdfTask(
 				? "point"
 				: undefined,
 		resumeLink: task?.link,
-		priority: Number(task?.priorityUi ?? task?.priorityEff ?? 5),
+		priority: normalizeIRPriorityDisplayNumber(
+			task?.priorityUi ?? task?.priorityEff ?? 5,
+			5,
+		),
 		intervalDays: Number(task?.intervalDays ?? 1),
 		scheduleStatus: String(task?.status || "new"),
+		doneReason: task?.doneReason,
 		nextRepDate: Number(task?.nextRepDate || 0),
 		nextReviewDate: task?.nextRepDate ? new Date(task.nextRepDate) : null,
 		createdAt: normalizePointTimestampMs(task?.createdAt),
@@ -411,9 +427,13 @@ export async function buildScheduleItemFromEpubTask(
 			typeof task?.meta?.resumeLink === "string"
 				? task.meta.resumeLink
 				: undefined,
-		priority: Number(task?.priorityUi ?? task?.priorityEff ?? 5),
+		priority: normalizeIRPriorityDisplayNumber(
+			task?.priorityUi ?? task?.priorityEff ?? 5,
+			5,
+		),
 		intervalDays: Number(task?.intervalDays ?? 1),
 		scheduleStatus: String(task?.status || "new"),
+		doneReason: task?.doneReason,
 		nextRepDate: Number(task?.nextRepDate || 0),
 		nextReviewDate: task?.nextRepDate ? new Date(task.nextRepDate) : null,
 		createdAt: normalizePointTimestampMs(task?.createdAt),

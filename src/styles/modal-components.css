@@ -91,7 +91,9 @@
   min-width: 0;
   padding: var(--size-4-4) var(--size-4-6);
   border-top: 1px solid var(--background-modifier-border);
-  background: var(--background-primary);
+  /* Transparent: inherit modal shell (themes may paint textured paper on .modal).
+   * A solid --background-primary strip looked like a mismatched footer band. */
+  background: transparent;
 }
 
 .weave-add-reading-target-modal-content > * {

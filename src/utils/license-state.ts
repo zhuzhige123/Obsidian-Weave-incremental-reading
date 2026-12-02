@@ -9,6 +9,10 @@ import {
 	type LicenseStore,
 	type LicensedProduct,
 } from "../types/license";
+import {
+	normalizeSponsorDisplayPreference,
+	normalizeSponsorNickname,
+} from "./sponsor-nickname";
 
 export const LICENSED_PRODUCTS = {
 	WEAVE: "weave",
@@ -126,6 +130,23 @@ export function normalizeLicenseInfo(
 		licenseType:
 			raw.licenseType === "subscription" ? "subscription" : "lifetime",
 		boundEmail: typeof raw.boundEmail === "string" ? raw.boundEmail : undefined,
+		sponsorNickname: (() => {
+			const nickname = normalizeSponsorNickname(raw.sponsorNickname);
+			return nickname || undefined;
+		})(),
+		sponsorDisplayPreference: (() => {
+			const fromField = normalizeSponsorDisplayPreference(
+				raw.sponsorDisplayPreference,
+			);
+			if (fromField) {
+				return fromField;
+			}
+			return normalizeSponsorNickname(raw.sponsorNickname) ? "named" : undefined;
+		})(),
+		sponsorProfileSync:
+			raw.sponsorProfileSync && typeof raw.sponsorProfileSync === "object"
+				? raw.sponsorProfileSync
+				: undefined,
 		cloudSync: raw.cloudSync,
 		fingerprintVersion:
 			typeof raw.fingerprintVersion === "number"

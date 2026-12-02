@@ -10,6 +10,8 @@ vi.mock("../../../config/paths", () => ({
 			incrementalReading: {
 				irCalendarDayIndex:
 					".obsidian/plugins/weave-incremental-reading/cache/ir-calendar-day-index.json",
+				irCalendarDayIndexShards:
+					".obsidian/plugins/weave-incremental-reading/cache/ir-calendar-day-index",
 			},
 		},
 	})),
@@ -217,6 +219,56 @@ describe("IRCalendarDayIndexService", () => {
 			) || "{}",
 		);
 		expect(persisted.version).toBe(IR_CALENDAR_DAY_INDEX_VERSION);
+		expect(persisted.scopes[cacheKey].slices).toEqual({});
+		expect(persisted.scopes[cacheKey].slicesSharded).toBe(true);
+	});
+
+	it("persists month shards and rehydrates after cold reload", async () => {
+		const service = new IRCalendarDayIndexService(app);
+		const cacheKey = "__all__::__default__";
+		await service.syncFromMaterialsByDate({
+			cacheKey,
+			settingsFingerprint: "settings-a",
+			scheduleFingerprint: "schedule-a",
+			materialsByDate: new Map([
+				[
+					"2026-05-29",
+					[
+						{
+							id: "chunk-1",
+							title: "今日阅读点",
+							sourceFile: "Notes/demo.md",
+							priority: 5,
+							intervalDays: 1,
+							scheduleStatus: "scheduled",
+							nextRepDate: 0,
+							nextReviewDate: null,
+						} as any,
+					],
+				],
+			]),
+			priorityDateKeys: ["2026-05-29"],
+		});
+		await service.flushPendingWrites();
+
+		const shardPath =
+			".obsidian/plugins/weave-incremental-reading/cache/ir-calendar-day-index/__all_____default__/2026-05.json";
+		expect(files.has(shardPath)).toBe(true);
+		const shard = JSON.parse(files.get(shardPath) || "{}");
+		expect(shard.slices["2026-05-29"]).toHaveLength(1);
+
+		const reloaded = new IRCalendarDayIndexService(app);
+		const hydrated = await reloaded.tryHydrateDateKeys({
+			cacheKey,
+			settingsFingerprint: "settings-a",
+			scheduleFingerprint: "schedule-a",
+			dateKeys: ["2026-05-29"],
+			allowStaleScheduleFingerprint: true,
+		});
+		expect(hydrated?.materialsByDate.get("2026-05-29")).toHaveLength(1);
+		expect(hydrated?.materialsByDate.get("2026-05-29")?.[0]?.title).toBe(
+			"今日阅读点",
+		);
 	});
 
 	it("merges day summaries without dropping untouched date slices", async () => {

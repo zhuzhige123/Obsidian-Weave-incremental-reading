@@ -11,23 +11,61 @@
     formatLicenseDeviceStats,
     resolveLicenseDeviceStats,
   } from '../../../utils/license-device-stats';
+  import type { LicenseValidationIssue } from '../../../utils/license-validation-issue';
+  import { getOfflineGraceRemainingDays } from '../../../utils/offline-grace-remaining';
+  import { showNotification } from '../../../utils/notifications';
+  import type { LicenseCapablePluginLike } from '../../../utils/plugin-license';
+  import {
+    SPONSOR_NICKNAME_MAX_LENGTH,
+    licenseCanSubmitSponsorNickname,
+    normalizeSponsorDisplayPreference,
+  } from '../../../utils/sponsor-nickname';
+  import {
+    submitSponsorAnonymous,
+    submitSponsorNickname,
+  } from '../../../utils/sponsor-profile';
   
   interface Props {
     license: LicenseInfo | null;
+    plugin?: LicenseCapablePluginLike;
     app?: import('obsidian').App;
     effectiveState?: EffectiveLicenseState;
+    runtimeStatus?: 'active' | 'pending' | 'failed' | 'inactive';
+    validationIssue?: LicenseValidationIssue | null;
+    offlineGraceExpiresAtMs?: number | null;
     showActions?: boolean;
+    isSavingCode?: boolean;
+    isResetting?: boolean;
+    isRevalidating?: boolean;
+    onSaveCode?: () => Promise<void>;
     onVerify?: () => Promise<void>;
     onReset?: () => Promise<void>;
   }
   
-  let { license, app, effectiveState, showActions = true, onVerify, onReset }: Props = $props();
+  let {
+    license,
+    plugin,
+    app,
+    effectiveState,
+    runtimeStatus = 'inactive',
+    validationIssue = null,
+    offlineGraceExpiresAtMs = null,
+    showActions = true,
+    isSavingCode = false,
+    isResetting = false,
+    isRevalidating = false,
+    onSaveCode,
+    onVerify,
+    onReset,
+  }: Props = $props();
   let t = $derived($tr);
   let locale = $derived($currentLanguage);
+  let sponsorDraftNickname = $state('');
+  let sponsorSubmitting = $state(false);
  
   function formatLicenseSourcePluginName(sourcePluginId: string | undefined): string {
     if (sourcePluginId === 'weave') {
-      return 'Weave';
+      return t('about.license.statusCard.weaveReview');
     }
     if (sourcePluginId === 'weave-epub-reader') {
       return t('about.license.statusCard.epubReader');
@@ -42,7 +80,85 @@
 
   let displayLicense = $derived(effectiveState?.primaryLicense ?? license ?? null);
 
-  let isActivated = $derived(effectiveState?.isPremiumActive ?? (displayLicense?.isActivated || false));
+  let showsLicenseDetails = $derived(runtimeStatus !== 'inactive');
+
+  let sponsorPreference = $derived(
+    normalizeSponsorDisplayPreference(displayLicense?.sponsorDisplayPreference)
+  );
+
+  let showsAnonymousSponsor = $derived(
+    !displayLicense?.sponsorNickname && sponsorPreference === 'anonymous'
+  );
+
+  let canFillSponsorNickname = $derived(
+    runtimeStatus === 'active' &&
+      Boolean(plugin) &&
+      displayLicense?.source !== 'inherited' &&
+      licenseCanSubmitSponsorNickname(displayLicense)
+  );
+
+  async function handleSubmitSponsorNickname(): Promise<void> {
+    if (!plugin || sponsorSubmitting || !displayLicense) {
+      return;
+    }
+    sponsorSubmitting = true;
+    try {
+      const result = await submitSponsorNickname(plugin, sponsorDraftNickname, displayLicense);
+      if (!result.success) {
+        showNotification(
+          result.error || t('about.license.sponsorPrompt.submitFailed'),
+          'error'
+        );
+        return;
+      }
+      sponsorDraftNickname = '';
+      showNotification(
+        result.deferredForNetwork
+          ? t('about.license.sponsorPrompt.savedPendingSync')
+          : t('about.license.sponsorPrompt.namedSuccess'),
+        result.deferredForNetwork ? 'info' : 'success'
+      );
+    } finally {
+      sponsorSubmitting = false;
+    }
+  }
+
+  async function handleSubmitSponsorAnonymous(): Promise<void> {
+    if (!plugin || sponsorSubmitting || !displayLicense) {
+      return;
+    }
+    sponsorSubmitting = true;
+    try {
+      const result = await submitSponsorAnonymous(plugin, displayLicense);
+      if (!result.success) {
+        showNotification(
+          result.error || t('about.license.sponsorPrompt.submitFailed'),
+          'error'
+        );
+        return;
+      }
+      showNotification(
+        result.deferredForNetwork
+          ? t('about.license.sponsorPrompt.savedPendingSync')
+          : t('about.license.sponsorPrompt.anonymousSuccess'),
+        result.deferredForNetwork ? 'info' : 'success'
+      );
+    } finally {
+      sponsorSubmitting = false;
+    }
+  }
+
+  let isOfflineGrace = $derived(
+    runtimeStatus === 'active' &&
+      typeof offlineGraceExpiresAtMs === 'number' &&
+      offlineGraceExpiresAtMs > Date.now()
+  );
+
+  let offlineGraceRemainingDays = $derived(
+    isOfflineGrace && typeof offlineGraceExpiresAtMs === 'number'
+      ? getOfflineGraceRemainingDays(offlineGraceExpiresAtMs)
+      : 0
+  );
 
   let licenseSourceLabel = $derived.by(() => {
     if (!displayLicense) return t('about.license.statusCard.notActivated');
@@ -52,6 +168,82 @@
 				: t('about.license.statusCard.sharedLicense');
     }
     return t('about.license.statusCard.currentProductLicense');
+  });
+
+  let hasLocalLicense = $derived(localLicenseCount > 0);
+
+  let isInheritedOnly = $derived(
+    runtimeStatus === 'active' && !hasLocalLicense && inheritedLicenseCount > 0
+  );
+
+  let statusBadgeText = $derived.by(() => {
+    if (runtimeStatus === 'pending') {
+      return t('about.license.statusCard.verificationPending');
+    }
+    if (runtimeStatus === 'failed') {
+      return t('about.license.statusCard.verificationFailed');
+    }
+    if (isInheritedOnly) {
+      return t('about.license.statusCard.sharedLicense');
+    }
+    if (isOfflineGrace) {
+      return t('about.license.statusCard.offlineGraceBadge');
+    }
+    if (runtimeStatus === 'active') {
+      return t('about.license.statusCard.activated');
+    }
+    return t('about.license.statusCard.notActivated');
+  });
+
+  let statusBadgeClass = $derived.by(() => {
+    if (runtimeStatus === 'pending') return 'pending';
+    if (runtimeStatus === 'failed') return 'warning';
+    if (isInheritedOnly) return 'inherited';
+    if (isOfflineGrace) return 'offline-grace';
+    if (runtimeStatus === 'active') return 'success';
+    return 'inactive';
+  });
+
+  let cardClass = $derived.by(() => {
+    if (isOfflineGrace) return 'offline-grace';
+    if (runtimeStatus === 'active') return 'activated';
+    if (runtimeStatus === 'pending' || runtimeStatus === 'failed') return 'verification-issue';
+    return 'not-activated';
+  });
+
+  let issueMessage = $derived.by(() => {
+    if (runtimeStatus === 'pending') {
+      return t('about.license.statusCard.verificationPendingMessage');
+    }
+    if (runtimeStatus !== 'failed') {
+      return '';
+    }
+    const kind = validationIssue?.kind ?? 'generic';
+    if (kind === 'network') {
+      return t('about.license.statusCard.networkIssue');
+    }
+    if (kind === 'device') {
+      return t('about.license.statusCard.deviceIssue');
+    }
+    if (kind === 'incomplete') {
+      return t('about.license.statusCard.incompleteIssue');
+    }
+    if (validationIssue?.detail) {
+      return t('about.license.statusCard.genericIssue', {
+        detail: validationIssue.detail,
+      });
+    }
+    return t('about.license.statusCard.genericIssueFallback');
+  });
+
+  let offlineGraceMessage = $derived.by(() => {
+    if (!isOfflineGrace) return '';
+    if (offlineGraceRemainingDays <= 1) {
+      return t('about.license.statusCard.offlineGraceMessageLessThanOneDay');
+    }
+    return t('about.license.statusCard.offlineGraceMessage', {
+      days: String(offlineGraceRemainingDays),
+    });
   });
   
   // 许可证类型显示
@@ -91,15 +283,27 @@
   
 </script>
 
-{#if isActivated}
-  <!-- 激活状态卡片 -->
-  <div class="license-status-card activated">
+{#if showsLicenseDetails}
+  <!-- 激活 / 待验证 / 验证失败 -->
+  <div class="license-status-card {cardClass}">
     <!-- 状态头部 -->
     <div class="status-header">
-      <div class="status-badge success">
-        <span class="badge-text">{t('about.license.statusCard.activated')}</span>
+      <div class="status-badge {statusBadgeClass}">
+        <span class="badge-text">{statusBadgeText}</span>
       </div>
     </div>
+
+    {#if issueMessage}
+      <div class="verification-issue-message" role="status">
+        <p>{issueMessage}</p>
+      </div>
+    {/if}
+
+    {#if offlineGraceMessage}
+      <div class="offline-grace-message" role="status">
+        <p>{offlineGraceMessage}</p>
+      </div>
+    {/if}
     
     <!-- 许可证详情 -->
     <div class="license-details">
@@ -143,6 +347,23 @@
             </div>
           </div>
         {/if}
+
+        {#if displayLicense?.sponsorNickname}
+          <div class="detail-item">
+            <div class="detail-label">{t('about.license.statusCard.sponsorNickname')}</div>
+            <div class="detail-value">
+              {displayLicense.sponsorNickname}
+              <span class="sponsor-nickname-public-tag">{t('about.license.activation.sponsorNicknamePublicTag')}</span>
+            </div>
+          </div>
+        {:else if showsAnonymousSponsor}
+          <div class="detail-item">
+            <div class="detail-label">{t('about.license.statusCard.sponsorNickname')}</div>
+            <div class="detail-value detail-value-muted">
+              {t('about.license.sponsorPrompt.anonymousLabel')}
+            </div>
+          </div>
+        {/if}
         
         <!-- 激活时间 -->
         <div class="detail-item">
@@ -177,22 +398,87 @@
           </div>
         </div>
       </div>
+
+      {#if canFillSponsorNickname}
+        <div class="sponsor-profile-fill">
+          <p class="sponsor-profile-fill__title">
+            {showsAnonymousSponsor
+              ? t('about.license.sponsorPrompt.settingsFillAfterAnonymousTitle')
+              : t('about.license.sponsorPrompt.settingsFillTitle')}
+          </p>
+          <p class="sponsor-profile-fill__hint">
+            {t('about.license.sponsorPrompt.settingsFillHint')}
+          </p>
+          <div class="sponsor-profile-fill__row">
+            <input
+              class="sponsor-profile-fill__input"
+              type="text"
+              maxlength={SPONSOR_NICKNAME_MAX_LENGTH}
+              placeholder={t('about.license.sponsorPrompt.nicknamePlaceholder')}
+              bind:value={sponsorDraftNickname}
+              disabled={sponsorSubmitting}
+              autocomplete="nickname"
+            />
+            <button
+              type="button"
+              class="action-button sponsor-profile-fill__submit"
+              disabled={sponsorSubmitting || !sponsorDraftNickname.trim()}
+              onclick={handleSubmitSponsorNickname}
+            >
+              {t('about.license.sponsorPrompt.submitNamed')}
+            </button>
+          </div>
+          {#if !showsAnonymousSponsor}
+            <button
+              type="button"
+              class="action-button sponsor-profile-fill__anonymous"
+              disabled={sponsorSubmitting}
+              onclick={handleSubmitSponsorAnonymous}
+            >
+              {t('about.license.sponsorPrompt.submitAnonymous')}
+            </button>
+          {/if}
+        </div>
+      {/if}
       
     </div>
     
     <!-- 操作按钮 -->
     {#if showActions}
       <div class="license-actions">
-        {#if onVerify}
-          <button class="action-button primary" onclick={onVerify}>
-            {t('about.license.statusCard.verifyLicense')}
-          </button>
-        {/if}
-        {#if onReset}
-          <button class="action-button secondary" onclick={onReset}>
-            {t('about.license.statusCard.resetLicense')}
-          </button>
-        {/if}
+        <div class="license-actions-left">
+          {#if onVerify}
+            <button
+              class="action-button"
+              onclick={onVerify}
+              disabled={isSavingCode || isResetting || isRevalidating}
+            >
+              {isRevalidating
+                ? t('about.license.statusCard.revalidating')
+                : t('about.license.statusCard.verifyLicense')}
+            </button>
+          {/if}
+          {#if onSaveCode}
+            <button
+              class="action-button"
+              onclick={onSaveCode}
+              disabled={isSavingCode || isResetting || isRevalidating}
+            >
+              {t('about.license.statusCard.saveCode')}
+            </button>
+          {/if}
+        </div>
+        <div class="license-actions-right">
+          {#if onReset}
+            <button
+              class="action-button secondary"
+              onclick={onReset}
+              disabled={isSavingCode || isResetting || isRevalidating}
+            >
+              {t('about.license.statusCard.resetLicense')}
+            </button>
+          {/if}
+        </div>
       </div>
     {/if}
   </div>
@@ -223,10 +509,33 @@
     border-color: var(--color-green);
     background: color-mix(in srgb, var(--background-primary) 92%, var(--color-green));
   }
+
+  .license-status-card.offline-grace {
+    border-color: var(--color-orange);
+    background: color-mix(in srgb, var(--background-primary) 92%, var(--color-orange));
+  }
+
+  .license-status-card.verification-issue {
+    border-color: var(--color-orange);
+    background: color-mix(in srgb, var(--background-primary) 92%, var(--color-orange));
+  }
   
   .license-status-card.not-activated {
     border-color: var(--color-orange);
     background: color-mix(in srgb, var(--background-primary) 92%, var(--color-orange));
+  }
+
+  .verification-issue-message,
+  .offline-grace-message {
+    margin: 0 0 0.85rem;
+    color: var(--text-muted);
+    line-height: 1.55;
+    font-size: var(--font-ui-small);
+  }
+
+  .verification-issue-message p,
+  .offline-grace-message p {
+    margin: 0;
   }
   
   .status-header {
@@ -250,6 +559,20 @@
     background: color-mix(in srgb, var(--background-secondary) 72%, var(--color-green));
     color: var(--color-green);
     border: 1px solid color-mix(in srgb, var(--background-modifier-border) 60%, var(--color-green));
+  }
+
+  .status-badge.offline-grace,
+  .status-badge.pending,
+  .status-badge.warning {
+    background: color-mix(in srgb, var(--background-secondary) 72%, var(--color-orange));
+    color: var(--color-orange);
+    border: 1px solid color-mix(in srgb, var(--background-modifier-border) 60%, var(--color-orange));
+  }
+
+  .status-badge.inherited {
+    background: color-mix(in srgb, var(--background-secondary) 72%, var(--color-purple, #8b5cf6));
+    color: var(--color-purple, #7c3aed);
+    border: 1px solid color-mix(in srgb, var(--background-modifier-border) 60%, var(--color-purple, #8b5cf6));
   }
   
   .status-badge.inactive {
@@ -372,7 +695,15 @@
   .license-actions {
     display: flex;
     gap: 0.75rem;
-    justify-content: flex-start;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+
+  .license-actions-left,
+  .license-actions-right {
+    display: flex;
+    gap: 0.75rem;
     flex-wrap: wrap;
   }
   
@@ -404,5 +735,56 @@
   .inactive-message {
     color: var(--text-muted);
     line-height: 1.6;
+  }
+
+  .sponsor-nickname-public-tag {
+    display: inline-block;
+    margin-left: 0.35rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: var(--radius-s);
+    border: 1px solid var(--background-modifier-border);
+    font-size: var(--font-ui-smaller);
+    color: var(--text-muted);
+    vertical-align: middle;
+  }
+
+  .sponsor-profile-fill {
+    margin: 0.25rem 0 1rem;
+    padding: 0.85rem 0 0;
+    border-top: 1px solid var(--background-modifier-border-hover);
+  }
+
+  .sponsor-profile-fill__title {
+    margin: 0 0 0.25rem;
+    font-size: var(--font-ui-small);
+    font-weight: 600;
+    color: var(--text-normal);
+  }
+
+  .sponsor-profile-fill__hint {
+    margin: 0 0 0.65rem;
+    font-size: var(--font-ui-smaller);
+    color: var(--text-faint);
+    line-height: 1.4;
+  }
+
+  .sponsor-profile-fill__row {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+  }
+
+  .sponsor-profile-fill__input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .sponsor-profile-fill__submit,
+  .sponsor-profile-fill__anonymous {
+    flex: 0 0 auto;
+  }
+
+  .sponsor-profile-fill__anonymous {
+    margin-top: 0.5rem;
   }
 </style>

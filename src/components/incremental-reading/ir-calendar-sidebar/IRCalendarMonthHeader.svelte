@@ -6,7 +6,8 @@
     t: (key: string, vars?: Record<string, string | number>) => string;
     monthNumber: number;
     monthYear: number;
-    activeDeckFilterName: string;
+    topicFilterLabel: string;
+    showTopicFilter: boolean;
     sourceFilePath: string;
     showCalendarTools: boolean;
     hasContinueReadingSuggestionOffer: boolean;
@@ -16,13 +17,15 @@
     onNextMonth: () => void;
     onGoToToday: () => void;
     onOpenContinueReadingSuggestions: () => void;
+    onOpenTopicFilterMenu: (event: MouseEvent) => void;
   }
 
   let {
     t,
     monthNumber,
     monthYear,
-    activeDeckFilterName,
+    topicFilterLabel,
+    showTopicFilter,
     sourceFilePath,
     showCalendarTools,
     hasContinueReadingSuggestionOffer,
@@ -32,19 +35,31 @@
     onNextMonth,
     onGoToToday,
     onOpenContinueReadingSuggestions,
+    onOpenTopicFilterMenu,
   }: Props = $props();
 </script>
 
-<div class="calendar-header nav-header">
+<!-- Not a file-explorer nav-header: keep month/topic chrome out of that contract. -->
+<div class="calendar-header">
   <div class="calendar-title-group">
     <span class="month-title">
       <span class="month-title__month">{monthNumber}</span>
       <span class="month-title__year">{monthYear}</span>
     </span>
-    {#if activeDeckFilterName}
-      <span class="month-focus-topic" title={sourceFilePath || activeDeckFilterName}>
-        {t('irSidebar.header.topicPrefix')}：{activeDeckFilterName}
-      </span>
+    {#if showTopicFilter}
+      <button
+        type="button"
+        class="month-focus-topic clickable-icon"
+        title={sourceFilePath || topicFilterLabel}
+        aria-label={t('irSidebar.header.topicFilterAriaLabel')}
+        aria-haspopup="menu"
+        onclick={onOpenTopicFilterMenu}
+      >
+        <span class="month-focus-topic__label">
+          {t('irSidebar.header.topicPrefix')}：{topicFilterLabel}
+        </span>
+        <ObsidianIcon name="chevron-down" size={12} />
+      </button>
     {/if}
   </div>
   <div class="calendar-header-actions">
@@ -72,7 +87,7 @@
       </button>
     </div>
     {#if showCalendarTools}
-      <div class="calendar-tools nav-buttons-container" role="toolbar" aria-label={t('irSidebar.title')}>
+      <div class="calendar-tools" role="toolbar" aria-label={t('irSidebar.title')}>
         {#if hasContinueReadingSuggestionOffer}
           <button
             class="today-btn clickable-icon continue-reading-trigger-btn"

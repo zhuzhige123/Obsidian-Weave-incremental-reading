@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { i18n } from "../i18n";
+import { i18n, preloadAllI18nLocalesForTests } from "../i18n";
 import { SUPPORTED_LANGUAGES } from "../i18n/locale-registry";
 
 const TEST_FILE_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -96,6 +96,10 @@ function collectLiteralTranslationKeys(filePath: string): string[] {
 }
 
 describe("i18n runtime key coverage", () => {
+	beforeAll(async () => {
+		await preloadAllI18nLocalesForTests();
+	});
+
 	it("keeps shared high-impact translation keys used in source resolvable in all languages", () => {
 		const files = collectSourceFiles(SOURCE_ROOT);
 		const keys = new Set<string>();

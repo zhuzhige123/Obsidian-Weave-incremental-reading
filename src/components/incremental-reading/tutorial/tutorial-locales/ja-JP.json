@@ -4,7 +4,7 @@
       "title": "このプラグインとは",
       "paragraphs": [
         "Weave Incremental Reading は「あとで読む」を持続可能なキューに変えます。Markdown、PDF、Canvas、Web ページ、EPUB などの材料を、再開・ジャンプバックできるスケジュール可能な読書ポイントにします。",
-        "独立した増分読書コントローラーです。Weave メインプラグインや Weave EPUB Reader と連携できますが、単体でも動作します。"
+        "独立した増分読書コントローラーです。Weave メインプラグインや Weave Reader と連携できますが、単体でも動作します。"
       ]
     },
     {
@@ -141,7 +141,7 @@
             "Vault リンク / ブロック参照：[[Note]]、[[Note#^blockId]]",
             "PDF++ 選択またはブックマークリンク（PDF コールアウト内のリンクを含む）",
             "Canvas ノード：[[board.canvas#^nodeId]]",
-            "EPUB 位置リンク（Weave EPUB Reader が必要）"
+            "EPUB 位置リンク（Weave Reader が必要）"
           ]
         }
       ]
@@ -202,7 +202,7 @@
           "heading": "PDF / EPUB（プレミアム）",
           "items": [
             "アウトラインから再開情報付きブックマーク型読書ポイントを作成。",
-            "EPUB アウトライン解析は Weave EPUB Reader に依存。"
+            "EPUB アウトライン解析は Weave Reader に依存。"
           ]
         }
       ]
@@ -249,11 +249,11 @@
       ]
     },
     {
-      "title": "Weave EPUB Reader 選択",
+      "title": "Weave Reader 選択",
       "paragraphs": [
         "追加：リーダー選択から「Add to incremental reading」、または EPUB 位置リンクを貼り付け。ハイライトだけでは読書ポイントになりません。",
         "再開：obsidian://weave-epub-reader プロトコルで開き、CFI / 章で位置特定。",
-        "要件：Weave EPUB Reader。"
+        "要件：Weave Reader。"
       ]
     },
     {
@@ -316,13 +316,13 @@
       "title": "Weave とは",
       "paragraphs": [
         "Weave は、読む → キャプチャ → スケジュール → 復習を軸にした Obsidian プラグイン群です。",
-        "Weave EPUB Reader は Vault 内読書と抜粋を担当；Weave メインプラグインはデッキ、クイズ、カード作成を担当；Weave Incremental Reading（本プラグイン）は読書キューとカレンダーを担当します。"
+        "Weave Reader は Vault 内読書と抜粋を担当；Weave メインプラグインはデッキ、クイズ、カード作成を担当；Weave Incremental Reading（本プラグイン）は読書キューとカレンダーを担当します。"
       ],
       "listGroups": [
         {
           "heading": "役割分担",
           "items": [
-            "Weave EPUB Reader：Obsidian 内で書籍を読み、ハイライト/抜粋を管理し、ノート・Canvas・デッキと連携。",
+            "Weave Reader：Obsidian 内で書籍を読み、ハイライト/抜粋を管理し、ノート・Canvas・デッキと連携。",
             "Weave メインプラグイン：あらゆるソース抜粋をトレース付き記憶カードにし、複数ビューで管理し、FSRS で復習。",
             "Weave Incremental Reading：「あとで読む」をトピックと月間カレンダーでスケジュールする読書ポイントキューに変換。"
           ]
@@ -365,7 +365,7 @@
       ]
     },
     {
-      "title": "Weave EPUB Reader",
+      "title": "Weave Reader",
       "paragraphs": [
         "Vault 内で EPUB などを開き、読書中に抜粋し、書籍位置をノートや増分読書ポイントへディープリンク。"
       ],
@@ -386,7 +386,7 @@
         {
           "items": [
             "キューのみ：本プラグイン単体をインストール。",
-            "EPUB 章の読書/再開も：本プラグイン + Weave EPUB Reader。",
+            "EPUB 章の読書/再開も：本プラグイン + Weave Reader。",
             "カード作成と復習も：本プラグイン + Weave メインプラグイン。",
             "フルループ（読む → キャプチャ → スケジュール → 復習）：3 つすべてをインストール。"
           ]

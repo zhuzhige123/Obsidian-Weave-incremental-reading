@@ -13,13 +13,29 @@ import type {
 	IRPointFilePairDiff,
 	IRVaultPointFileEntry,
 } from "../../types/ir-data-management-types";
-import { IR_POINT_STORAGE_VERSION } from "../../types/ir-point-storage-types";
+import {
+	IR_POINT_STORAGE_VERSION,
+	type IRPointFileData,
+} from "../../types/ir-point-storage-types";
 import { DirectoryUtils } from "../../utils/directory-utils";
+import {
+	isIRDeckFilePayload,
+	mergeIRDeckFileData,
+} from "../../utils/irdeck-sync-merge";
 import { countInvalidSourcePathFieldsInRawPoint } from "../../utils/ir-point-source-path";
 import { logger } from "../../utils/logger";
+import { safeReadJson } from "../../utils/safe-json-io";
+import {
+	isSyncConflictFileName,
+	resolveCanonicalPathFromConflictPath,
+} from "../../utils/sync-conflict-files";
 import { sanitizeForSync } from "../../utils/sync-safe-filename";
 import { readString } from "../../utils/unknown-record";
-import { IRPointStorageService } from "./IRPointStorageService";
+import {
+	getSharedIRPointStorageService,
+	type IRPointStorageService,
+} from "./IRPointStorageService";
+import { IRStorageService } from "./IRStorageService";
 
 const IR_DECK_FILE_EXTENSION = ".irdeck";
 const BACKUP_PLUGIN_IDS = [CURRENT_PLUGIN_ID, "weave"] as const;
@@ -27,6 +43,7 @@ const BACKUP_PLUGIN_IDS = [CURRENT_PLUGIN_ID, "weave"] as const;
 export class IRDeckDataManagementService {
 	private app: App;
 	private pointStorageService: IRPointStorageService | null = null;
+	private storageService: IRStorageService | null = null;
 
 	constructor(app: App) {
 		this.app = app;
@@ -38,9 +55,23 @@ export class IRDeckDataManagementService {
 
 	private get pointStorage(): IRPointStorageService {
 		if (!this.pointStorageService) {
-			this.pointStorageService = new IRPointStorageService(this.app);
+			// 必须与日历/调度共用同一实例，否则删专题只清私有缓存，侧栏仍读到幽灵阅读点。
+			this.pointStorageService = getSharedIRPointStorageService(this.app);
 		}
 		return this.pointStorageService;
+	}
+
+	private get storage(): IRStorageService {
+		if (!this.storageService) {
+			this.storageService = new IRStorageService(this.app);
+		}
+		return this.storageService;
+	}
+
+	/** 专题文件级变更后：清共享快照 + 调度运行时（含 L1 日切片），避免幽灵列表。 */
+	private invalidateAfterVaultPointFileMutation(): void {
+		this.pointStorage.invalidatePointSnapshotListCache();
+		this.storage.invalidateScheduleRuntimeCaches({ scope: "full" });
 	}
 
 	getCanonicalPointsDir(): string {
@@ -50,21 +81,35 @@ export class IRDeckDataManagementService {
 	async scan(): Promise<IRDataManagementScanResult> {
 		await this.pointStorage.initialize();
 		const canonicalPointsDir = this.getCanonicalPointsDir();
-		const catalog = await this.pointStorage.listPointFileCatalogEntries();
-		const vaultFiles: IRVaultPointFileEntry[] = catalog.map((entry) => {
+		// 全库散落扫描仅留在数据管理；运行时 list/refresh 只认 pointsDir。
+		const catalog =
+			await this.pointStorage.listScatteredPointFileCatalogEntries();
+		const vaultFiles: IRVaultPointFileEntry[] = [];
+		for (const entry of catalog) {
 			const absolutePath = normalizePath(entry.absolutePath);
 			const parentDir = absolutePath.split("/").slice(0, -1).join("/");
-			return {
+			let byteSize = 0;
+			try {
+				const stat = await this.adapter.stat(absolutePath);
+				byteSize = Math.max(0, Number(stat?.size ?? 0) || 0);
+			} catch (error) {
+				logger.debug(
+					"[IRDeckDataManagementService] 读取专题文件大小失败",
+					{ absolutePath, error },
+				);
+			}
+			vaultFiles.push({
 				absolutePath,
 				topicId: String(entry.topicId || "").trim(),
 				topicName: String(entry.topicName || "").trim(),
 				pointCount: Array.isArray(entry.fileData.points)
 					? entry.fileData.points.length
 					: 0,
+				byteSize,
 				updatedAt: String(entry.fileData.updatedAt || "").trim(),
 				isInCanonicalDir: parentDir === canonicalPointsDir,
-			};
-		});
+			});
+		}
 
 		const duplicateGroups = this.buildDuplicateGroups(vaultFiles);
 		const activeTopicIds = new Set(
@@ -335,6 +380,7 @@ export class IRDeckDataManagementService {
 		}
 		if (migrated > 0) {
 			await this.pointStorage.refreshPointFilesIndexFromVault();
+			this.invalidateAfterVaultPointFileMutation();
 		}
 		return migrated;
 	}
@@ -382,7 +428,7 @@ export class IRDeckDataManagementService {
 			await this.deleteVaultPointFile(normalizedSource);
 			removedPaths.push(normalizedSource);
 		}
-		this.pointStorage.invalidatePointSnapshotListCache();
+		this.invalidateAfterVaultPointFileMutation();
 		return {
 			keeperPath: normalizedKeeper,
 			addedPointCount: mergeResult.addedPointCount,
@@ -560,7 +606,7 @@ export class IRDeckDataManagementService {
 
 		if (moved > 0) {
 			await this.pointStorage.refreshPointFilesIndexFromVault();
-			this.pointStorage.invalidatePointSnapshotListCache();
+			this.invalidateAfterVaultPointFileMutation();
 		}
 
 		return moved;
@@ -573,7 +619,7 @@ export class IRDeckDataManagementService {
 		}
 		await this.adapter.remove(normalized);
 		await this.pointStorage.refreshPointFilesIndexFromVault();
-		this.pointStorage.invalidatePointSnapshotListCache();
+		this.invalidateAfterVaultPointFileMutation();
 	}
 
 	async recoverBackupOrphan(
@@ -607,7 +653,7 @@ export class IRDeckDataManagementService {
 
 		await this.adapter.write(targetPath, raw);
 		await this.pointStorage.refreshPointFilesIndexFromVault();
-		this.pointStorage.invalidatePointSnapshotListCache();
+		this.invalidateAfterVaultPointFileMutation();
 		return targetPath;
 	}
 
@@ -751,5 +797,120 @@ export class IRDeckDataManagementService {
 		}
 
 		return files;
+	}
+
+	/**
+	 * 自动合并云同步冲突副本（Easy Sync / Obsidian Sync / 网盘常见命名）。
+	 * 按阅读点 ID 取较新版本，合并后删除冲突副本。
+	 */
+	async recoverCloudSyncConflictCopies(
+		candidatePaths?: string[],
+	): Promise<{ success: number; failed: number; mergedPaths: string[] }> {
+		await this.pointStorage.initialize();
+		const scanRoots = [
+			this.getCanonicalPointsDir(),
+			normalizePath(getV2PathsFromApp(this.app).ir.root),
+		];
+		const discovered = new Set<string>();
+		for (const root of scanRoots) {
+			for (const filePath of await this.listIrdeckFilesRecursive(root)) {
+				const fileName = filePath.split("/").pop() || "";
+				if (isSyncConflictFileName(fileName)) {
+					discovered.add(filePath);
+				}
+			}
+		}
+		for (const path of candidatePaths || []) {
+			const normalized = normalizePath(String(path || "").trim());
+			const fileName = normalized.split("/").pop() || "";
+			if (normalized && isSyncConflictFileName(fileName)) {
+				discovered.add(normalized);
+			}
+		}
+
+		let success = 0;
+		let failed = 0;
+		const mergedPaths: string[] = [];
+
+		for (const conflictPath of discovered) {
+			try {
+				const canonicalPath = resolveCanonicalPathFromConflictPath(conflictPath);
+				if (!canonicalPath) {
+					failed += 1;
+					continue;
+				}
+
+				if (!(await this.adapter.exists(conflictPath))) {
+					continue;
+				}
+
+				if (!(await this.adapter.exists(canonicalPath))) {
+					const raw = await this.adapter.read(conflictPath);
+					const slash = canonicalPath.lastIndexOf("/");
+					if (slash > 0) {
+						await DirectoryUtils.ensureDirRecursive(
+							this.adapter,
+							canonicalPath.slice(0, slash),
+						);
+					}
+					await this.adapter.write(canonicalPath, raw);
+					await this.adapter.remove(conflictPath);
+					const parsed = JSON.parse(raw) as Record<string, unknown>;
+					await this.pointStorage.replacePointFileData(
+						canonicalPath,
+						this.pointStorage.normalizePointFileDataForPersistence(
+							parsed,
+							canonicalPath,
+						),
+					);
+					success += 1;
+					mergedPaths.push(canonicalPath);
+					logger.info(
+						`[IRDeckDataManagement] 恢复冲突副本为主文件: ${canonicalPath}`,
+					);
+					continue;
+				}
+
+				const conflictData = await safeReadJson(this.adapter, conflictPath, this.app);
+				const canonicalData = await safeReadJson(
+					this.adapter,
+					canonicalPath,
+					this.app,
+				);
+				if (
+					!isIRDeckFilePayload(conflictData) ||
+					!isIRDeckFilePayload(canonicalData)
+				) {
+					failed += 1;
+					continue;
+				}
+
+				const merged = mergeIRDeckFileData(canonicalData, conflictData);
+				const normalized = this.pointStorage.normalizePointFileDataForPersistence(
+					merged as Partial<IRPointFileData> & Record<string, unknown>,
+					canonicalPath,
+				);
+				await this.pointStorage.replacePointFileData(canonicalPath, normalized);
+				await this.adapter.remove(conflictPath);
+				success += 1;
+				mergedPaths.push(canonicalPath);
+				logger.info(
+					`[IRDeckDataManagement] 已按阅读点合并 .irdeck 冲突副本: ${conflictPath} -> ${canonicalPath}`,
+				);
+			} catch (error) {
+				failed += 1;
+				logger.warn(
+					`[IRDeckDataManagement] 合并 .irdeck 冲突副本失败: ${conflictPath}`,
+					error,
+				);
+			}
+		}
+
+		if (success > 0) {
+			await this.pointStorage.refreshPointFilesIndexFromVault();
+			this.invalidateAfterVaultPointFileMutation();
+		}
+
+		return { success, failed, mergedPaths };
 	}
 }

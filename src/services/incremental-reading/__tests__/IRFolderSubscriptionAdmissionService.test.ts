@@ -225,4 +225,88 @@ describe("IRFolderSubscriptionAdmissionService", () => {
 		expect(admitted.meta.sourceSequenceLocked).toBe(true);
 		expect(admitted.meta.sourceSequenceAnchorDateKey).toBe("2026-07-28");
 	});
+
+	it("同批序列待放出：高优先级靠后项不得跳过靠前项", () => {
+		const group = "md-batch:import-1";
+		const chunks = [
+			makeChunk({
+				chunkId: "pending-late-high",
+				priorityUi: 9,
+				meta: {
+					pendingFolderAdmission: true,
+					sourceSequenceGroup: group,
+					sourceSequenceOrder: 9,
+				},
+			}),
+			makeChunk({
+				chunkId: "pending-early-low",
+				priorityUi: 2,
+				meta: {
+					pendingFolderAdmission: true,
+					sourceSequenceGroup: group,
+					sourceSequenceOrder: 2,
+				},
+			}),
+			makeChunk({
+				chunkId: "pending-mid",
+				priorityUi: 5,
+				meta: {
+					pendingFolderAdmission: true,
+					sourceSequenceGroup: group,
+					sourceSequenceOrder: 3,
+				},
+			}),
+		];
+
+		const selected = selectFolderSubscriptionAdmissionCandidates({
+			chunks,
+			dailyReadingPointCap: 15,
+			dailyTimeBudgetMinutes: 10,
+			endOfTodayMs,
+			typicalNewItemMinutes: 5,
+		});
+
+		expect(selected.remainingSlots).toBe(2);
+		expect(selected.toAdmit.map((chunk) => chunk.chunkId)).toEqual([
+			"pending-early-low",
+			"pending-mid",
+		]);
+	});
+
+	it("同组靠前项已不在待放出时，允许放出后续项", () => {
+		const group = "md-batch:import-1";
+		const chunks = [
+			makeChunk({
+				chunkId: "already-today",
+				nextRepDate: todayStartMs,
+				meta: {
+					sourceSequenceGroup: group,
+					sourceSequenceOrder: 1,
+					sourceSequenceLocked: true,
+					sourceSequenceAnchorDateKey: "2026-07-28",
+				},
+			}),
+			makeChunk({
+				chunkId: "pending-next",
+				priorityUi: 5,
+				meta: {
+					pendingFolderAdmission: true,
+					sourceSequenceGroup: group,
+					sourceSequenceOrder: 2,
+				},
+			}),
+		];
+
+		const selected = selectFolderSubscriptionAdmissionCandidates({
+			chunks,
+			dailyReadingPointCap: 15,
+			dailyTimeBudgetMinutes: 40,
+			endOfTodayMs,
+			typicalNewItemMinutes: 5,
+		});
+
+		expect(selected.toAdmit.map((chunk) => chunk.chunkId)).toEqual([
+			"pending-next",
+		]);
+	});
 });

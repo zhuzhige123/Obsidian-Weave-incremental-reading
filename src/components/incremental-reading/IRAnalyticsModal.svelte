@@ -19,6 +19,11 @@
   import { logger } from '../../utils/logger';
   // Alias avoids clashing with HTML `<tr>` in the outcome table markup.
   import { tr as i18nTr } from '../../utils/i18n';
+  import {
+    PremiumFeatureGuard,
+    PREMIUM_FEATURES,
+  } from '../../services/premium/PremiumFeatureGuard';
+  import { ensureIRPremiumFeature } from '../../services/premium/ir-premium';
 
   interface Props {
     plugin: AnkiObsidianPlugin;
@@ -26,6 +31,12 @@
 
   type AnalyticsTab = 'activity' | 'quantity' | 'timing' | 'difficulty' | 'forecast';
   type ChartTab = Exclude<AnalyticsTab, 'activity'>;
+  const PREMIUM_ANALYTICS_TABS = new Set<AnalyticsTab>([
+    'quantity',
+    'timing',
+    'difficulty',
+    'forecast',
+  ]);
   type ChartPayload = {
     snapshot: IRAnalyticsSnapshot;
     activeTab: ChartTab;
@@ -34,7 +45,6 @@
     snapshot: IRAnalyticsSnapshot;
   };
 
-  const TOP_MATERIAL_LIMIT = 5;
   const MATERIAL_CHART_PALETTE = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#14b8a6'];
   /** Fixed chart viewport; full horizon still comes from selectedDays. */
   const FORECAST_VISIBLE_DAYS_DESKTOP = 14;
@@ -587,7 +597,20 @@
     }
   });
 
+  function premiumAnalyticsTabTitle(baseTitle: string): string {
+    return PremiumFeatureGuard.getInstance().getFeatureEntryTitle(
+      baseTitle,
+      PREMIUM_FEATURES.ANALYTICS_VIEW,
+    );
+  }
+
   function switchTab(tab: AnalyticsTab): void {
+    if (
+      PREMIUM_ANALYTICS_TABS.has(tab) &&
+      !ensureIRPremiumFeature(plugin.app, PREMIUM_FEATURES.ANALYTICS_VIEW)
+    ) {
+      return;
+    }
     activeTab = tab;
   }
 
@@ -787,10 +810,6 @@
     return t('irAnalytics.empty.tryOtherFilters');
   }
 
-  function getTopMaterials(snapshotValue: IRAnalyticsSnapshot) {
-    return snapshotValue.sourceBreakdown.slice(0, TOP_MATERIAL_LIMIT);
-  }
-
   function hasCompositionData(snapshotValue: IRAnalyticsSnapshot): boolean {
     return snapshotValue.materialTypeBreakdown.slices.length > 0;
   }
@@ -862,10 +881,10 @@
 <div class="ir-analytics-modal">
   <div class="tabs-header weave-toolbar-tabs">
     <button type="button" class="clickable-icon tab-btn weave-toolbar-tab" class:active={activeTab === 'activity'} onclick={() => switchTab('activity')}>{t('irAnalytics.tabs.activity')}</button>
-    <button type="button" class="clickable-icon tab-btn weave-toolbar-tab" class:active={activeTab === 'quantity'} onclick={() => switchTab('quantity')}>{t('irAnalytics.tabs.quantity')}</button>
-    <button type="button" class="clickable-icon tab-btn weave-toolbar-tab" class:active={activeTab === 'timing'} onclick={() => switchTab('timing')}>{t('irAnalytics.tabs.timing')}</button>
-    <button type="button" class="clickable-icon tab-btn weave-toolbar-tab" class:active={activeTab === 'difficulty'} onclick={() => switchTab('difficulty')}>{t('irAnalytics.tabs.difficulty')}</button>
-    <button type="button" class="clickable-icon tab-btn weave-toolbar-tab" class:active={activeTab === 'forecast'} onclick={() => switchTab('forecast')}>{t('irAnalytics.tabs.forecast')}</button>
+    <button type="button" class="clickable-icon tab-btn weave-toolbar-tab" class:active={activeTab === 'quantity'} onclick={() => switchTab('quantity')}>{premiumAnalyticsTabTitle(t('irAnalytics.tabs.quantity'))}</button>
+    <button type="button" class="clickable-icon tab-btn weave-toolbar-tab" class:active={activeTab === 'timing'} onclick={() => switchTab('timing')}>{premiumAnalyticsTabTitle(t('irAnalytics.tabs.timing'))}</button>
+    <button type="button" class="clickable-icon tab-btn weave-toolbar-tab" class:active={activeTab === 'difficulty'} onclick={() => switchTab('difficulty')}>{premiumAnalyticsTabTitle(t('irAnalytics.tabs.difficulty'))}</button>
+    <button type="button" class="clickable-icon tab-btn weave-toolbar-tab" class:active={activeTab === 'forecast'} onclick={() => switchTab('forecast')}>{premiumAnalyticsTabTitle(t('irAnalytics.tabs.forecast'))}</button>
   </div>
 
   <div class="toolbar">
@@ -928,7 +947,7 @@
             <div class="overview-card" title={getOutcomeTooltip('notes')}><div class="overview-label">{t('irAnalytics.overview.notes')}</div><div class="overview-value">{snapshot.overview.notesWritten}</div><div class="overview-meta">{getOutcomeActionText('notes')}</div></div>
           </div>
 
-          {#if hasCompositionData(snapshot) || hasOutcomeData(snapshot) || getTopMaterials(snapshot).length > 0}
+          {#if hasCompositionData(snapshot) || hasOutcomeData(snapshot)}
             <div class="material-insights-panel">
               {#if hasCompositionData(snapshot)}
                 <section class="insight-section">
@@ -989,33 +1008,6 @@
                         {/each}
                       </tbody>
                     </table>
-                  </div>
-                </section>
-              {/if}
-
-              {#if getTopMaterials(snapshot).length > 0}
-                <section class="insight-section">
-                  <div class="insight-section-header">
-                    <h3 class="insight-section-title">{t('irAnalytics.topMaterials.title')}</h3>
-                  </div>
-                  <div class="top-materials-list">
-                    {#each getTopMaterials(snapshot) as material (material.key)}
-                      <div class="top-material-row">
-                        <div class="top-material-main">
-                          <ObsidianIcon name={IR_ANALYTICS_MATERIAL_TYPE_ICONS[material.materialType]} size={16} />
-                          <div class="top-material-copy">
-                            <div class="top-material-title">{material.label}</div>
-                            <div class="top-material-subtitle">{material.subtitle}</div>
-                          </div>
-                        </div>
-                        <div class="top-material-stats">
-                          <span>{t('irAnalytics.topMaterials.active', { count: material.activeCount })}</span>
-                          <span>{t('irAnalytics.topMaterials.extracts', { count: material.extracts })}</span>
-                          <span>{t('irAnalytics.topMaterials.cards', { count: material.cardsCreated })}</span>
-                          <span>{t('irAnalytics.topMaterials.notes', { count: material.notesWritten })}</span>
-                        </div>
-                      </div>
-                    {/each}
                   </div>
                 </section>
               {/if}
@@ -1334,62 +1326,6 @@
     color: var(--text-accent, var(--interactive-accent));
   }
 
-  .top-materials-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .top-material-row {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: var(--background-primary);
-    border: 1px solid var(--background-modifier-border);
-  }
-
-  .top-material-main {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    min-width: 0;
-  }
-
-  .top-material-copy {
-    min-width: 0;
-  }
-
-  .top-material-title {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text-normal);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .top-material-subtitle {
-    margin-top: 2px;
-    font-size: 11px;
-    color: var(--text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .top-material-stats {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 6px 10px;
-    font-size: 11px;
-    color: var(--text-muted);
-    white-space: nowrap;
-  }
-
   .chart-stage {
     flex: 1 0 auto;
     min-height: 0;
@@ -1550,14 +1486,6 @@
 
     .composition-chart-container {
       min-height: 420px;
-    }
-
-    .top-material-row {
-      flex-direction: column;
-    }
-
-    .top-material-stats {
-      justify-content: flex-start;
     }
 
     .outcome-table th,

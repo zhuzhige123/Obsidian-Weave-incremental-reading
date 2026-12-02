@@ -1,12 +1,18 @@
 <script lang="ts">
   import ObsidianIcon from '../ui/ObsidianIcon.svelte';
-  import { getIRPriorityStyle } from '../../services/incremental-reading/IRPriorityDisplay';
+  import { formatIRPriorityLabel, getIRPriorityStyle } from '../../services/incremental-reading/IRPriorityDisplay';
+  import {
+    IR_CALENDAR_MATERIAL_LIST_INITIAL_VISIBLE,
+    IR_CALENDAR_MATERIAL_LIST_VISIBLE_STEP,
+  } from './ir-calendar-material-list-window';
   import type { IRCalendarMaterialListProps } from './ir-calendar-sidebar-types';
+  import IRCalendarMaterialRowTimer from './ir-calendar-sidebar/IRCalendarMaterialRowTimer.svelte';
 
   let {
     displayedMaterials,
     hasActiveSearch,
     displayedMaterialDateKeys,
+    listWindowKey,
     continuousReadingEnabled,
     expandedMaterialIds,
     loadingSiblings,
@@ -21,7 +27,6 @@
     isSourceMissing,
     getParentProgressForMaterial,
     handleMaterialClick,
-    openMaterial,
     toggleMaterialExpand,
     handleMaterialContextMenu,
     handleLongPressStart,
@@ -32,18 +37,34 @@
     getAssociatedNoteActionLabel,
     getAssociatedNoteActionTooltip,
     handleAssociatedNoteClick,
-    isTimerRunningForBlock,
-    getDisplayedTimerSeconds,
-    getReadingTimerButtonTitle,
+    activeReadingTimer,
+    timerTotalsByBlockId,
     toggleReadingTimer,
-    formatCompactTimerDuration,
-    formatTimerDuration,
     formatSiblingDueDate,
     batchSelectionMode,
     isBatchSelected,
     toggleBatchSelection,
     readOnlyHistoryMode = false
   }: IRCalendarMaterialListProps = $props();
+
+  let visibleCount = $state(IR_CALENDAR_MATERIAL_LIST_INITIAL_VISIBLE);
+
+  $effect(() => {
+    void listWindowKey;
+    visibleCount = IR_CALENDAR_MATERIAL_LIST_INITIAL_VISIBLE;
+  });
+
+  const visibleMaterials = $derived(displayedMaterials.slice(0, visibleCount));
+  const hiddenMaterialCount = $derived(
+    Math.max(0, displayedMaterials.length - visibleMaterials.length),
+  );
+
+  function showMoreMaterials(): void {
+    visibleCount = Math.min(
+      displayedMaterials.length,
+      visibleCount + IR_CALENDAR_MATERIAL_LIST_VISIBLE_STEP,
+    );
+  }
 
   function handleBatchCheckboxClick(event: MouseEvent, materialId: string): void {
     event.preventDefault();
@@ -83,22 +104,6 @@
     return t('irSidebar.calendar.historyScheduleCompleted');
   }
 
-  function getTimerButtonTitle(materialId: string): string {
-    if (isMaterialScheduleCompleted(materialId)) {
-      return t('irSidebar.calendar.timerDisabledCompleted');
-    }
-    return getReadingTimerButtonTitle(materialId);
-  }
-
-  function getTimerButtonAriaLabel(materialId: string): string {
-    if (isMaterialScheduleCompleted(materialId)) {
-      return t('irSidebar.calendar.timerDisabledCompleted');
-    }
-    return isTimerRunningForBlock(materialId)
-      ? t('irSidebar.controls.pauseReadingTimer')
-      : t('irSidebar.controls.startTimer');
-  }
-
   function formatParentProgressBadge(progress: {
     percent: number;
   }): string {
@@ -108,7 +113,7 @@
   }
 </script>
 
-{#each displayedMaterials as material, index}
+{#each visibleMaterials as material, index (material.id)}
   {@const priority = material.priority || 0}
   {@const priorityClass = getIRPriorityStyle(priority).className}
   {@const isExpanded = expandedMaterialIds.has(material.id)}
@@ -256,38 +261,22 @@
           {/if}
         {/if}
         {#if !readOnlyHistoryMode}
-        <button
-          type="button"
-          class="clickable-icon reading-timer-btn"
-          class:active={isTimerRunningForBlock(material.id)}
-          class:tracked={!isTimerRunningForBlock(material.id) && getDisplayedTimerSeconds(material.id) > 0}
-          class:is-completed-locked={isMaterialScheduleCompleted(material.id)}
-          aria-label={getTimerButtonAriaLabel(material.id)}
-          title={getTimerButtonTitle(material.id)}
-          disabled={timerBusyBlockId === material.id || isMaterialScheduleCompleted(material.id)}
-          onclick={() => {
-            void toggleReadingTimer(material);
-          }}
-        >
-          <ObsidianIcon name={isTimerRunningForBlock(material.id) ? 'pause' : 'timer'} size={12} />
-        </button>
-        {#if getDisplayedTimerSeconds(material.id) > 0}
-          <span
-            class="reading-timer-chip"
-            class:active={isTimerRunningForBlock(material.id)}
-            class:tracked={!isTimerRunningForBlock(material.id)}
-            title={t('irSidebar.controls.recordedDuration', { duration: formatTimerDuration(getDisplayedTimerSeconds(material.id)) })}
-          >
-            {formatCompactTimerDuration(getDisplayedTimerSeconds(material.id))}
-          </span>
+          <IRCalendarMaterialRowTimer
+            {material}
+            completed={isMaterialScheduleCompleted(material.id)}
+            busy={timerBusyBlockId === material.id}
+            {activeReadingTimer}
+            {timerTotalsByBlockId}
+            {t}
+            onToggle={toggleReadingTimer}
+          />
         {/if}
-        {/if}
-        <span class="priority-badge {priorityClass}">P{priority}</span>
+        <span class="priority-badge {priorityClass}">{formatIRPriorityLabel(priority)}</span>
       </div>
     </div>
     {#if continuousReadingEnabled && isExpanded && siblings.length > 0}
       <div class="sibling-list">
-        {#each siblings as sibling}
+        {#each siblings as sibling (sibling.id)}
           {@const siblingPriority = sibling.priority || 0}
           {@const siblingPriorityClass = getIRPriorityStyle(siblingPriority).className}
           {@const dueText = sibling.nextRepDate > 0 ? formatSiblingDueDate(sibling.nextRepDate) : t('irSidebar.controls.unscheduled')}
@@ -389,33 +378,17 @@
                 {/if}
               {/if}
               {#if !readOnlyHistoryMode}
-              <button
-                type="button"
-                class="clickable-icon reading-timer-btn"
-                class:active={isTimerRunningForBlock(sibling.id)}
-                class:tracked={!isTimerRunningForBlock(sibling.id) && getDisplayedTimerSeconds(sibling.id) > 0}
-                class:is-completed-locked={isMaterialScheduleCompleted(sibling.id)}
-                aria-label={getTimerButtonAriaLabel(sibling.id)}
-                title={getTimerButtonTitle(sibling.id)}
-                disabled={timerBusyBlockId === sibling.id || isMaterialScheduleCompleted(sibling.id)}
-                onclick={() => {
-                  void toggleReadingTimer(sibling);
-                }}
-              >
-                <ObsidianIcon name={isTimerRunningForBlock(sibling.id) ? 'pause' : 'timer'} size={12} />
-              </button>
-              {#if getDisplayedTimerSeconds(sibling.id) > 0}
-                <span
-                  class="reading-timer-chip"
-                  class:active={isTimerRunningForBlock(sibling.id)}
-                  class:tracked={!isTimerRunningForBlock(sibling.id)}
-                  title={t('irSidebar.controls.recordedDuration', { duration: formatTimerDuration(getDisplayedTimerSeconds(sibling.id)) })}
-                >
-                  {formatCompactTimerDuration(getDisplayedTimerSeconds(sibling.id))}
-                </span>
+                <IRCalendarMaterialRowTimer
+                  material={sibling}
+                  completed={isMaterialScheduleCompleted(sibling.id)}
+                  busy={timerBusyBlockId === sibling.id}
+                  {activeReadingTimer}
+                  {timerTotalsByBlockId}
+                  {t}
+                  onToggle={toggleReadingTimer}
+                />
               {/if}
-              {/if}
-              <span class="priority-badge {siblingPriorityClass}">P{siblingPriority}</span>
+              <span class="priority-badge {siblingPriorityClass}">{formatIRPriorityLabel(siblingPriority)}</span>
             </div>
           </div>
         {/each}
@@ -427,6 +400,16 @@
     {/if}
   </div>
 {/each}
+
+{#if hiddenMaterialCount > 0}
+  <button type="button" class="clickable-icon material-list-show-more" onclick={showMoreMaterials}>
+    {t('irSidebar.calendar.showMoreMaterials', {
+      shown: visibleMaterials.length,
+      total: displayedMaterials.length,
+      remaining: hiddenMaterialCount,
+    })}
+  </button>
+{/if}
 
 <style>
   .reading-item {
@@ -680,73 +663,24 @@
     transform: rotate(45deg);
   }
 
-  .reading-timer-btn {
-    width: 18px;
-    height: 18px;
-    padding: 0;
-    border: none;
-    border-radius: 50%;
-    background: transparent;
-    color: var(--text-faint);
-    cursor: pointer;
-    display: inline-flex;
+  .material-list-show-more {
+    display: flex;
     align-items: center;
     justify-content: center;
-    flex-shrink: 0;
-    transition: all 0.15s ease;
+    width: 100%;
+    margin: 4px 0 8px;
+    padding: 6px 8px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 11px;
+    cursor: pointer;
   }
 
-  .reading-timer-btn:hover:not(:disabled) {
+  .material-list-show-more:hover {
     color: var(--text-normal);
     background: var(--background-modifier-hover);
-  }
-
-  .reading-timer-btn.tracked {
-    color: var(--interactive-accent);
-  }
-
-  .reading-timer-btn.active {
-    color: var(--color-red);
-    background: color-mix(in srgb, var(--color-red) 14%, transparent);
-  }
-
-  .reading-timer-btn:disabled {
-    opacity: 0.55;
-    cursor: wait;
-  }
-
-  .reading-timer-btn:disabled.is-completed-locked {
-    opacity: 0.4;
-    cursor: not-allowed;
-  }
-
-  .reading-timer-chip {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 42px;
-    padding: 1px 6px;
-    border-radius: 999px;
-    border: 1px solid color-mix(in srgb, var(--background-modifier-border) 85%, transparent);
-    background: color-mix(in srgb, var(--weave-ir-sidebar-elevated-background) 92%, transparent);
-    color: var(--text-muted);
-    font-size: 10px;
-    font-weight: 600;
-    line-height: 1.4;
-    font-variant-numeric: tabular-nums;
-    flex-shrink: 0;
-  }
-
-  .reading-timer-chip.tracked {
-    color: var(--interactive-accent);
-    border-color: color-mix(in srgb, var(--interactive-accent) 32%, var(--background-modifier-border));
-    background: color-mix(in srgb, var(--interactive-accent) 9%, var(--weave-ir-sidebar-surface-background));
-  }
-
-  .reading-timer-chip.active {
-    color: var(--color-red);
-    border-color: color-mix(in srgb, var(--color-red) 35%, var(--background-modifier-border));
-    background: color-mix(in srgb, var(--color-red) 10%, var(--weave-ir-sidebar-surface-background));
   }
 
   .item-rank {

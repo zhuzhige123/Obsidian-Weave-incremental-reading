@@ -38,20 +38,14 @@ const zhIrSidebar = {
 	header: {
 		analyticsAriaLabel: "统计",
 		analyticsTitle: "查看整体与单文档增量阅读统计",
-		backgroundWallClear: "清除日历背景墙",
-		backgroundWallChoose: "选择日历背景墙图片",
-		backgroundWallFadePrompt:
-			"输入背景墙淡化程度（0-100）。0 表示保持原图清晰度，数值越高越柔和。",
-		backgroundWallFadeTitle: "设置背景墙淡化程度",
-		backgroundWallFadePlaceholder: "输入 0 到 100 的数值",
-		backgroundWallFadeSet: "设置淡化程度：{value}%",
-		backgroundWallPickerPlaceholder: "选择一张图片作为日历背景墙...",
-		backgroundWallTitle: "日历背景墙",
 		importTitle: "导入阅读材料",
 		rebalanceTodayBacklogTitle: "整理今日积压…",
 		nextMonth: "下个月",
 		prevMonth: "上个月",
 		topicPrefix: "专题",
+		topicFilterAll: "全部",
+		topicFilterAriaLabel: "切换专题筛选",
+		topicFilterEmpty: "暂无专题",
 		today: "今天",
 	},
 	controls: {
@@ -156,6 +150,7 @@ const zhIrSidebar = {
 		showReadingPointTypeLabels: "显示阅读点类型",
 		showMissingSourceIndicators: "显示源文件缺失提示",
 		hideTodayCompletedReadingPoints: "隐藏今日已完成阅读点",
+		hideArchivedReadingPoints: "隐藏已归档阅读点",
 		cleanupMissingSources: "清理无法找到源文件的阅读点",
 		suspend: "暂停",
 		view: "查看",
@@ -194,10 +189,6 @@ const zhIrSidebar = {
 		actionFailedRetry: "操作失败，请重试",
 		archiveFailed: "归档失败",
 		archived: "已归档",
-		backgroundWallCleared: "已清除日历背景墙",
-		backgroundWallFadeInvalid: "淡化程度必须是 0 到 100 之间的整数",
-		backgroundWallFadeSet: "已更新日历背景墙淡化程度",
-		backgroundWallSet: "已更新日历背景墙",
 		blockMissing: "内容块不存在",
 		deleteFailed: "删除失败",
 		deleted: "已删除",
@@ -212,11 +203,11 @@ const zhIrSidebar = {
 		openFailed: "打开失败",
 		prioritySetFailed: "设置优先级失败",
 		rebalanceTodayBacklogConfirm:
-			"今天共有 {before} 条可整理的到期/积压阅读点（月历今日列表当前显示 {calendar} 条）。\n将按当前「每日时间预算 ∩ 每日阅读点上限」保留约 {keep} 条在今天，其余 {move} 条移入待放出队列，之后按日容量逐步放出。\n手动钉在今天的阅读点不会被移动。\n若月历条数明显更多，多半是视图未收缩的残留，开始整理后会同步刷新。",
+			"今天共有 {before} 条可整理的到期/积压阅读点（月历今日列表当前显示 {calendar} 条）。\n将按当前「每日时间预算 ∩ 每日阅读点上限」保留约 {keep} 条在今天；另有 {spread} 条分散到未来 {spreadDays} 天（按日容量填满）。\n若仍超出最多 30 天窗口，另有 {pending} 条会移入待放出队列。\n有导入顺序的材料会优先保留靠前未读，靠后的先往后排，且放出时不跳号。\n手动钉在今天的阅读点不会被移动。",
 		rebalanceTodayBacklogConfirmTitle: "整理今日积压",
 		rebalanceTodayBacklogConfirmAction: "开始整理",
 		rebalanceTodayBacklogDone:
-			"已整理今日积压：保留 {kept} 条，移入待放出 {moved} 条（其中手动钉住 {pinned} 条未动）",
+			"已整理今日积压：保留 {kept} 条，分散到未来 {spreadDays} 天共 {spread} 条，待放出 {pending} 条（其中手动钉住 {pinned} 条未动）",
 		rebalanceTodayBacklogNone: "今日积压已在日容量内，无需整理",
 		rebalanceTodayBacklogNoneStale:
 			"存储侧今日可整理项已在日容量内（{before} 条）；月历仍显示 {calendar} 条，已强制同步视图",
@@ -266,6 +257,7 @@ const zhIrSidebar = {
 		searchPlaceholder: "搜索阅读点、专题、来源、状态",
 		searchNoResults: "未找到符合搜索条件的增量阅读材料",
 		clearSearch: "清空搜索",
+		showMoreMaterials: "显示更多（已显示 {shown}/{total}，还有 {remaining}）",
 		todayAllDone: "当天所有阅读点都已阅读完毕！",
 		todayAllDoneShort: "今日已完成",
 		dayLoadInfo: "日负载信息",
@@ -276,6 +268,9 @@ const zhIrSidebar = {
 		dayEmptyHint: "可通过工具栏添加阅读目标，或从其他日期调整安排。",
 		completedHiddenEmpty: "今日阅读点已全部完成（已隐藏已完成项）",
 		completedHiddenEmptyHint: "可暂时显示已完成项，或关闭「隐藏今日已完成」。",
+		archivedHiddenEmpty: "当前列表仅含已归档阅读点（已隐藏）",
+		archivedHiddenEmptyHint: "可在「更多操作」中关闭「隐藏已归档阅读点」以查看记录。",
+		showArchivedReadingPoints: "显示已归档",
 		showCompletedReadingPoints: "显示已完成",
 		dateMonthDay: "{month}月{day}日",
 		dateFull: "{year}年{month}月{day}日",
@@ -416,21 +411,14 @@ const enIrSidebar = {
 		analyticsAriaLabel: "Analytics",
 		analyticsTitle:
 			"View overall and per-document incremental-reading analytics",
-		backgroundWallClear: "Clear calendar background wall",
-		backgroundWallChoose: "Choose calendar background wall image",
-		backgroundWallFadePrompt:
-			"Enter the background wall fade amount (0-100). 0 keeps the original image clarity, and higher values make it softer.",
-		backgroundWallFadeTitle: "Set background wall fade amount",
-		backgroundWallFadePlaceholder: "Enter a value from 0 to 100",
-		backgroundWallFadeSet: "Set fade amount: {value}%",
-		backgroundWallPickerPlaceholder:
-			"Choose an image to use as the calendar background wall...",
-		backgroundWallTitle: "Calendar background wall",
 		importTitle: "Import reading materials",
 		rebalanceTodayBacklogTitle: "Rebalance today’s backlog…",
 		nextMonth: "Next month",
 		prevMonth: "Previous month",
 		topicPrefix: "Topic",
+		topicFilterAll: "All",
+		topicFilterAriaLabel: "Switch topic filter",
+		topicFilterEmpty: "No topics yet",
 		today: "Today",
 	},
 	controls: {
@@ -537,6 +525,7 @@ const enIrSidebar = {
 		showReadingPointTypeLabels: "Show reading point type",
 		showMissingSourceIndicators: "Show missing source indicators",
 		hideTodayCompletedReadingPoints: "Hide today's completed reading points",
+		hideArchivedReadingPoints: "Hide archived reading points",
 		cleanupMissingSources: "Clean up reading points with missing sources",
 		suspend: "Suspend",
 		view: "View",
@@ -576,11 +565,6 @@ const enIrSidebar = {
 		actionFailedRetry: "Action failed, please try again",
 		archiveFailed: "Failed to archive",
 		archived: "Archived",
-		backgroundWallCleared: "Calendar background wall cleared",
-		backgroundWallFadeInvalid:
-			"Fade amount must be an integer between 0 and 100",
-		backgroundWallFadeSet: "Calendar background wall fade amount updated",
-		backgroundWallSet: "Calendar background wall updated",
 		blockMissing: "The content block does not exist",
 		deleteFailed: "Failed to delete",
 		deleted: "Deleted",
@@ -595,11 +579,11 @@ const enIrSidebar = {
 		openFailed: "Open failed",
 		prioritySetFailed: "Failed to set priority",
 		rebalanceTodayBacklogConfirm:
-			"Today has {before} rebalanceable due/backlogged reading points (calendar today list currently shows {calendar}).\nAbout {keep} will stay today under the current time budget ∩ reading-point cap; the other {move} will move into the pending-release queue and be admitted gradually.\nItems manually pinned to today are kept.\nIf the calendar count is much higher, it is usually a stale unshrunk list; starting rebalance will refresh the view.",
+			"Today has {before} rebalanceable due/backlogged reading points (calendar today list currently shows {calendar}).\nAbout {keep} will stay today under the current time budget ∩ reading-point cap; {spread} will be spread across the next {spreadDays} day(s) by daily capacity.\nIf that still exceeds a 30-day horizon, {pending} will move into the pending-release queue.\nSequenced imports keep earlier unread items today and push later ones further out; re-admission will not skip ahead in the same sequence.\nItems manually pinned to today are kept.",
 		rebalanceTodayBacklogConfirmTitle: "Rebalance today’s backlog",
 		rebalanceTodayBacklogConfirmAction: "Rebalance",
 		rebalanceTodayBacklogDone:
-			"Backlog rebalanced: kept {kept}, moved {moved} to pending release ({pinned} manually pinned untouched)",
+			"Backlog rebalanced: kept {kept}, spread {spread} across {spreadDays} day(s), pending release {pending} ({pinned} manually pinned untouched)",
 		rebalanceTodayBacklogNone: "Today’s backlog already fits the daily capacity",
 		rebalanceTodayBacklogNoneStale:
 			"Storage already fits daily capacity ({before} today); calendar still showed {calendar} and was force-synced",
@@ -650,6 +634,7 @@ const enIrSidebar = {
 		searchPlaceholder: "Search points, decks, sources, states",
 		searchNoResults: "No incremental reading materials matched your search",
 		clearSearch: "Clear search",
+		showMoreMaterials: "Show more ({shown}/{total}, {remaining} remaining)",
 		todayAllDone: "All of today's reading points are complete!",
 		todayAllDoneShort: "Done for today",
 		dayLoadInfo: "Daily load info",
@@ -663,6 +648,11 @@ const enIrSidebar = {
 			"All of today's reading points are complete (completed items are hidden)",
 		completedHiddenEmptyHint:
 			"Temporarily show completed items, or turn off “Hide today's completed”.",
+		archivedHiddenEmpty:
+			"This list only contains archived reading points (currently hidden)",
+		archivedHiddenEmptyHint:
+			'Turn off “Hide archived reading points” in More actions to review them.',
+		showArchivedReadingPoints: "Show archived",
 		showCompletedReadingPoints: "Show completed",
 		dateMonthDay: "{month}/{day}",
 		dateFull: "{year}-{month}-{day}",
@@ -809,23 +799,31 @@ const zhIrParagraphWorkbench = {
 	selectDocumentTopicHint: "为当前文档选择所属增量阅读专题",
 	addCurrentBlock: "添加到增量阅读",
 	addCurrentBlockHint: "将当前内容块写入块 ID，并以 Obsidian 块引用加入专题",
+	alreadyAdded: "已添加到增量阅读",
+	alreadyAddedHint: "当前段落已是阅读点；延后、归档、优先级与调度将写入该阅读点",
 	prevSegment: "上一则",
 	nextSegment: "下一则",
 	pushNextParagraph: "推进下一段",
+	pushNextParagraphHint: "按「正常」调度当前阅读点并进入下一段（可撤销）",
+	pushNextRequiresRegistered:
+		"当前段落未加入增量阅读；浏览请用「下一则」，或先添加到增量阅读",
 	excerptToCard: "制卡",
-	postponeWithTime: "延后 +{time}",
-	postponeTimeMinutes: "{minutes} 分钟",
-	postponeTimeOneDay: "1 天",
 	archive: "归档",
+	archiveAdvancesHint: "归档当前阅读点并进入下一段（可撤销）",
+	postponeAdvancesHint: "推迟当前阅读点并进入下一段（可撤销）",
+	undo: "撤销",
+	undoHint: "撤销最近的推进 / 推迟 / 归档（最多 3 步）",
+	undoEmpty: "没有可撤销的操作",
+	undoDone: "已撤销",
+	undoFailed: "撤销失败",
 	progressEstimatedMinutes: "预计 {minutes} 分钟",
 	progressSegment: "段落 {current} / {total}",
 	progressBookPercent: "全书 {percent}%",
 	progressTodayQueue: "今日 {done} / {total}",
-	postponeSaved: "已保存续读点",
-	postponeFailed: "保存续读点失败",
 	archiveNotice: "已归档当前阅读点",
+	archiveFailed: "归档失败",
 	prioritySaved: "优先级已更新",
-	scheduleSaved: "调度已更新",
+	scheduleFailed: "调度更新失败",
 	addToTopicFailed: "添加到增量阅读失败，请重试",
 	excerptRequiresSelection: "请先选中要摘录的文本",
 	excerptCreatedAndOpened: "摘录已创建，并已打开摘录笔记",
@@ -845,24 +843,64 @@ const zhIrParagraphWorkbench = {
 	fontScaleLabel: "段落字号",
 	fontScaleDecrease: "缩小字号",
 	fontScaleIncrease: "放大字号",
-	immersiveEnter: "进入沉浸全屏",
-	immersiveExit: "退出沉浸全屏",
+	immersiveEnter: "模态窗全屏",
+	immersiveExit: "退出模态窗全屏",
 	prioritySelect: "优先级选择",
 	scheduleSelect: "调度选择",
-	priorityPanelTitle: "优先级",
+	priorityPanelTitle: "优先级（只改属性，不切段）",
 	priorityCurrent: "当前优先级",
 	priorityLevelLabel: "P{level}",
 	priorityLevelShort: "P{level}",
-	schedulePanelTitle: "调度",
-	scheduleNextLabel: "下次出现",
-	scheduleNextAppearance: "{days} 天后 · {timeOfDay}",
-	scheduleTimeMorning: "上午",
-	scheduleIntervalLabel: "间隔",
-	scheduleIntervalDays: "{days} 天",
+	schedulePanelTitle: "调度（选择后进入下一段）",
 	experimentalBadge: "实验设计",
 	experimentalBannerTitle: "实验设计 · 暂不可正常使用",
 	experimentalBannerBody:
 		"段落阅读工作台仍在试验阶段，流程与数据行为可能变化；请继续使用月历侧边栏作为日常阅读路径。",
+	pinModal: "钉住窗口（隐藏遮罩，可操作背后桌面）",
+	unpinModal: "取消钉住（显示遮罩，聚焦阅读）",
+	roamRandom: "随机漫游",
+	roamRandomBusy: "漫游中…",
+	roamRandomHint:
+		"启用随机漫游：之后用「下一则」在范围内抽取未出现过的段落（不会自动加入增量阅读）",
+	roamRandomActiveHint:
+		"随机漫游已启用：点击可关闭并改回当前文档内顺序切换；「下一则」继续范围内漫游",
+	roamModeMenuHint: "选择漫游模式：关闭 / 入口范围 / 全库",
+	roamModeOff: "关闭（当前文档顺序切换）",
+	roamModeContext: "入口范围随机漫游",
+	roamModeContextNamed: "入口范围：{name}",
+	roamModeContextHint: "入口范围漫游中：用「下一则」抽取；点击可切换模式",
+	roamModeVault: "全库随机漫游（仍排除设置中的文件夹）",
+	roamModeVaultHint: "全库漫游中：用「下一则」抽取；点击可切换模式",
+	roamEmpty: "当前漫游范围内没有可用的 Markdown 段落",
+	roamEmptyContext: "入口范围内没有可切换的段落",
+	roamEmptyVault: "全库范围内（扣除排除文件夹后）没有可切换的段落",
+	roamCycleRestart: "本轮漫游段落已尽，开始新一轮",
+	roamHistoryEmpty: "没有可返回的上一则漫游段落",
+	roamPrevHint: "返回上一则漫游段落（最多保留 5 则）",
+	roamNextHint: "随机前往本会话尚未出现的下一则（当前段落记入返回历史）",
+	roamSequentialPrevHint: "当前文档内上一段",
+	roamSequentialNextHint: "当前文档内下一段",
+	noPrevSegment: "已经是当前文档的第一段",
+	noNextSegment: "已经是当前文档的最后一段，没有可切换的段落",
+	roamOpenFailed: "无法打开段落阅读台",
+	fileMenuOpenFile: "在段落阅读台中打开",
+	fileMenuOpenFolderRoam: "从该文件夹随机漫游",
+	roamSettingsTitle: "段落随机漫游范围",
+	roamSettingsDesc:
+		"随机漫游默认在全库 Markdown 中抽取；可限定到指定文件夹，或排除不想出现的文件夹。右键文件夹打开时会临时覆盖「包含」范围。插件数据目录始终排除。",
+	roamIncludeFoldersLabel: "仅包含这些文件夹",
+	roamIncludeFoldersDesc: "留空 = 不限制（全库，再减去排除项）",
+	roamExcludeFoldersLabel: "排除这些文件夹",
+	roamExcludeFoldersDesc: "这些路径及其子路径不会进入随机漫游",
+	roamAddFolder: "添加文件夹",
+	roamRemoveFolder: "移除",
+	roamFolderPlaceholder: "选择文件夹…",
+	openMarkdownBlockPointsInWorkbenchLabel:
+		"材料列表点击：对带块 ID 的 Markdown 阅读点使用段落工作台",
+	openMarkdownBlockPointsInWorkbenchDesc:
+		"仅作用于含 `#^块ID` 的 Markdown 阅读点。Canvas / 书籍 / 网页仍走原生打开与定位。关闭后材料列表全部使用溯源打开。",
+	openFromMaterialsLocateFailed:
+		"未能在源文件中定位该块，已改用溯源打开",
 };
 
 const enIrParagraphWorkbench = {
@@ -874,23 +912,33 @@ const enIrParagraphWorkbench = {
 	addCurrentBlock: "Add to incremental reading",
 	addCurrentBlockHint:
 		"Write a block ID on the current paragraph and add it via an Obsidian block embed",
+	alreadyAdded: "Already in incremental reading",
+	alreadyAddedHint:
+		"This paragraph is already a reading point; postpone, archive, priority, and schedule write to it",
 	prevSegment: "Previous",
 	nextSegment: "Next",
-	pushNextParagraph: "Next paragraph",
+	pushNextParagraph: "Advance",
+	pushNextParagraphHint:
+		"Apply Normal schedule to this reading point and go to the next segment (undoable)",
+	pushNextRequiresRegistered:
+		"This paragraph is not in incremental reading. Use Next to browse, or add it first",
 	excerptToCard: "Create card",
-	postponeWithTime: "Postpone +{time}",
-	postponeTimeMinutes: "{minutes} min",
-	postponeTimeOneDay: "1 day",
 	archive: "Archive",
+	archiveAdvancesHint: "Archive this reading point and go to the next segment (undoable)",
+	postponeAdvancesHint: "Postpone this reading point and go to the next segment (undoable)",
+	undo: "Undo",
+	undoHint: "Undo the last Advance / Postpone / Archive (up to 3 steps)",
+	undoEmpty: "Nothing to undo",
+	undoDone: "Undone",
+	undoFailed: "Undo failed",
 	progressEstimatedMinutes: "Est. {minutes} min",
 	progressSegment: "Segment {current} / {total}",
 	progressBookPercent: "Book {percent}%",
 	progressTodayQueue: "Today {done} / {total}",
-	postponeSaved: "Resume point saved",
-	postponeFailed: "Failed to save resume point",
 	archiveNotice: "Current reading point archived",
+	archiveFailed: "Failed to archive",
 	prioritySaved: "Priority updated",
-	scheduleSaved: "Schedule updated",
+	scheduleFailed: "Failed to update schedule",
 	addToTopicFailed: "Failed to add to incremental reading",
 	excerptRequiresSelection: "Select text to excerpt first",
 	excerptCreatedAndOpened: "Excerpt created and opened",
@@ -910,24 +958,66 @@ const enIrParagraphWorkbench = {
 	fontScaleLabel: "Paragraph font size",
 	fontScaleDecrease: "Decrease font size",
 	fontScaleIncrease: "Increase font size",
-	immersiveEnter: "Enter immersive fullscreen",
-	immersiveExit: "Exit immersive fullscreen",
+	immersiveEnter: "Maximize modal",
+	immersiveExit: "Exit modal maximize",
 	prioritySelect: "Priority",
 	scheduleSelect: "Schedule",
-	priorityPanelTitle: "Priority",
+	priorityPanelTitle: "Priority (attribute only; stays here)",
 	priorityCurrent: "Current priority",
 	priorityLevelLabel: "P{level}",
 	priorityLevelShort: "P{level}",
-	schedulePanelTitle: "Interval scheduling",
-	scheduleNextLabel: "Next appearance",
-	scheduleNextAppearance: "In {days} days · {timeOfDay}",
-	scheduleTimeMorning: "Morning",
-	scheduleIntervalLabel: "Interval",
-	scheduleIntervalDays: "{days}d",
+	schedulePanelTitle: "Schedule (advances to next segment)",
 	experimentalBadge: "Experimental",
 	experimentalBannerTitle: "Experimental · not ready for normal use",
 	experimentalBannerBody:
 		"The paragraph reading workbench is still experimental. Flows and data behavior may change; keep using the calendar sidebar for daily reading.",
+	pinModal: "Pin window (hide backdrop; interact with vault behind)",
+	unpinModal: "Unpin window (show backdrop; focus reading)",
+	roamRandom: "Random roam",
+	roamRandomBusy: "Roaming…",
+	roamRandomHint:
+		"Enable random roam — then use Next to sample unseen paragraphs in scope (does not auto-add to incremental reading)",
+	roamRandomActiveHint:
+		"Random roam is on — click to turn off and use in-document prev/next; Next keeps roaming in scope",
+	roamModeMenuHint: "Choose roam mode: Off / Entry scope / Vault",
+	roamModeOff: "Off (in-document sequential)",
+	roamModeContext: "Random roam in entry scope",
+	roamModeContextNamed: "Entry scope: {name}",
+	roamModeContextHint: "Entry-scope roam on — use Next to sample; click to change mode",
+	roamModeVault: "Vault-wide random roam (still honors exclude folders)",
+	roamModeVaultHint: "Vault roam on — use Next to sample; click to change mode",
+	roamEmpty: "No Markdown paragraphs available in the current roam scope",
+	roamEmptyContext: "No more paragraphs to switch to in the entry scope",
+	roamEmptyVault:
+		"No more paragraphs to switch to vault-wide (after exclude folders)",
+	roamCycleRestart: "Roam pool exhausted for this round — starting a new cycle",
+	roamHistoryEmpty: "No previous roam paragraph to return to",
+	roamPrevHint: "Return to the previous roam paragraph (keeps up to 5)",
+	roamNextHint:
+		"Jump to a random next paragraph not yet shown this session (current stop saved for back)",
+	roamSequentialPrevHint: "Previous paragraph in this document",
+	roamSequentialNextHint: "Next paragraph in this document",
+	noPrevSegment: "Already at the first paragraph in this document",
+	noNextSegment: "Already at the last paragraph — nothing further to switch to",
+	roamOpenFailed: "Could not open the paragraph workbench",
+	fileMenuOpenFile: "Open in paragraph workbench",
+	fileMenuOpenFolderRoam: "Random roam from this folder",
+	roamSettingsTitle: "Paragraph random-roam scope",
+	roamSettingsDesc:
+		"Random roam samples Markdown across the vault by default. Limit to folders and/or exclude paths. Opening a folder from the file menu temporarily overrides includes. The plugin data folder is always excluded.",
+	roamIncludeFoldersLabel: "Include only these folders",
+	roamIncludeFoldersDesc: "Empty = no include limit (whole vault minus excludes)",
+	roamExcludeFoldersLabel: "Exclude these folders",
+	roamExcludeFoldersDesc: "These paths and their children are skipped",
+	roamAddFolder: "Add folder",
+	roamRemoveFolder: "Remove",
+	roamFolderPlaceholder: "Choose a folder…",
+	openMarkdownBlockPointsInWorkbenchLabel:
+		"Materials list click: open Markdown block-id points in the paragraph workbench",
+	openMarkdownBlockPointsInWorkbenchDesc:
+		"Applies only to Markdown reading points with a `#^blockId`. Canvas, books, and web links still open natively. When off, the materials list always uses resume/source open.",
+	openFromMaterialsLocateFailed:
+		"Could not locate that block in the source file; opened via resume link instead",
 };
 
 export const incrementalReadingTranslations: Record<
@@ -1032,7 +1122,8 @@ export const incrementalReadingTranslationOverrides: Record<
 		},
 		irSettings: {
 			addBtn: "添加",
-			advancedTitle: "高级调度",
+			advancedTitle: "标签组",
+			loadTuningTitle: "负荷回拉与后推",
 			autoSubscribeBulkConfirmMessage:
 				"检测到订阅文件夹中有 {count} 个待新增阅读材料，超过当前阈值 {threshold}。\n文件夹：{folder}\n专题：{deck}\n\n确认后再批量新增。",
 			autoSubscribeBulkConfirmMultiRuleMessage:
@@ -1078,7 +1169,8 @@ export const incrementalReadingTranslationOverrides: Record<
 			agingLowLabel: "低",
 			agingMediumDesc: "在平衡阅读顺序的同时适度照顾沉底内容。",
 			agingMediumLabel: "中",
-			agingStrengthDesc: "控制长期未处理内容被重新拉回前列的力度。",
+			agingStrengthDesc:
+				"影响计划排序中长期未处理内容的回拉力度（日历日负载与优先序）。",
 			agingStrengthLabel: "沉底内容回拉强度",
 			deleteBtn: "删除",
 			followAsk: "每次询问",
@@ -1103,30 +1195,34 @@ export const incrementalReadingTranslationOverrides: Record<
 			interleaveHintCloseLabel: "关闭说明",
 			interleaveHintConfirm: "知道了",
 			interleaveTitle: "交错学习",
-			intervalFactorDesc: "控制增量阅读内容的间隔增长速度。",
-			intervalFactorLabel: "默认间隔因子",
+			interleaveLockedDesc:
+				"激活后可在不打断优先级与每日预算的前提下，尽量拉开相似专题，减少同主题连续刷屏。",
+			intervalFactorDesc: "控制复习间隔随完成而增长的速度。",
+			intervalFactorLabel: "复习间隔增速",
 			learnAheadDesc: "决定提前多少天把即将到来的内容拉入视野。",
 			learnAheadLabel: "提前阅读窗口",
-			maxAppearancesDesc: "限制同一块内容一天内最多出现的次数。",
+			maxAppearancesDesc:
+				"同一阅读点一天内可再次进入今日队列的软上限偏好；主路径按日历日排期。",
 			maxAppearancesLabel: "单日最大出现次数",
 			maxConsecutiveDesc:
-				"这是软阈值：超过后会降低该专题排名，而不是强制切换。",
-			maxConsecutiveLabel: "软同主题阈值",
+				"超过后会降低该专题排名，而不是强制切换。通常 2–4 较均衡。",
+			maxConsecutiveLabel: "同专题连续上限（软）",
 			maxIntervalDesc: "防止单个内容的间隔增长得过长。",
 			maxIntervalLabel: "最大间隔",
 			postponeAggressiveDesc: "更强地后推未处理内容，以释放当前注意力。",
 			postponeAggressiveLabel: "激进",
-			postponeDesc: "控制当前轮次后，未处理内容如何后推。",
-			postponeGentleDesc: "轻微后推未处理内容。",
+			postponeDesc:
+				"在启用负载顺延时调节超载缓冲：温和保持默认，激进更早顺延，关闭则放宽缓冲。不改已写入的下次出现日。",
+			postponeGentleDesc: "保持默认缓冲，过载时按预算顺延。",
 			postponeGentleLabel: "温和",
 			postponeLabel: "自动后推策略",
-			postponeOffDesc: "不自动后推，保持原有排期。",
+			postponeOffDesc: "放宽缓冲，减少自动顺延倾向。",
 			postponeOffLabel: "关闭",
-			priorityHalfLifeDesc: "控制优先级加成随时间衰减的速度。",
-			priorityHalfLifeLabel: "优先级半衰期",
+			priorityHalfLifeDesc: "优先级加成随时间减弱的速度；越短，旧高优先越快回到常态。",
+			priorityHalfLifeLabel: "优先级衰减天数",
 			reviewThresholdDesc: "内容进入聚焦复习前的参考阈值。",
 			reviewThresholdLabel: "复习阈值",
-			scheduleTitle: "核心调度",
+			scheduleTitle: "调度参数",
 			readingTargetTitle: "新增阅读点默认设置",
 			readingTargetInboxLabel: "默认收件箱专题",
 			readingTargetInboxDesc:
@@ -1138,25 +1234,22 @@ export const incrementalReadingTranslationOverrides: Record<
 			markdownBlockFocusModeTitle: "Markdown 聚焦阅读",
 			markdownBlockFocusModeLabel: "启用块聚焦模式",
 			markdownBlockFocusModeDesc:
-				"默认关闭。启用后，淡化非当前正文/标注块；点击或移动光标可切换当前块。视频与图片始终正常显示，不参与淡化。从阅读点打开时会先定位到对应块，之后仍可自由切换。启用状态会持久保存。",
-			strategyDesc: "选择增量阅读内容的排序方式。",
-			strategyHintProcessing: "处理流模式会优先推进你正在处理的内容。",
-			strategyHintReadingList:
-				"阅读列表模式更强调连续阅读，减少同一块内容反复冒头。",
-			strategyLabel: "调度策略",
-			strategyProcessingDesc: "优先推进当前活跃材料，减少上下文切换。",
-			strategyProcessingLabel: "处理流",
-			strategyReadingListDesc: "更偏向稳定的列表式阅读和线性推进。",
-			strategyReadingListLabel: "阅读列表",
-			strategyTitle: "调度策略",
+				"默认关闭。启用后，当前块外内容淡化，点击或移动光标即可专注所在块；图片与视频始终正常显示。",
+			strategyLockedDesc:
+				"激活后可调节负载顺延、跨日平滑、超载缓冲与单日出现上限等调度细节。",
+			strategyTitle: "负载与顺延",
+			autoSubscribeLockedDesc:
+				"激活后可监听仓库中的 Markdown 文件夹，把符合规则的内容自动接入增量阅读并交由调度管理。",
 			tagGroupFollowDesc: "控制命中标签组的内容是否跟随对应的调度行为。",
 			tagGroupFollowLabel: "跟随标签组设置",
 			tagGroupPriorDesc: "允许不同标签组使用独立调度偏好，并按优先级解决冲突。",
 			tagGroupPriorLabel: "启用标签组优先级",
+			tagGroupLockedDesc:
+				"激活后可为不同标签组设置独立调度偏好，并按优先级解决冲突。（功能仍在完善中）",
 			tagSourceTitle: "标签同步",
 			tagSourceMarkdownYamlKeyLabel: "Markdown 标签 YAML 属性",
 			tagSourceMarkdownYamlKeyDesc:
-				"Markdown 阅读点从该 frontmatter 属性读写标签，并双向同步到阅读点。默认 weave_tags（兼容现有数据）；若希望与图谱/搜索共用，可改为 Obsidian 原生 tags。切换到 tags 时请确认笔记不会把无关图谱标签当作 IR 调度标签。PDF / EPUB / 网页等类型始终使用阅读点自身的标签。",
+				"Markdown 阅读点从该 frontmatter 属性读写标签。默认 weave_tags；若希望与图谱/搜索共用，可改为 tags。PDF / EPUB / 网页始终使用阅读点自身标签。",
 			tagSourceMarkdownYamlKeyPlaceholder: "例如 tags 或 weave_tags",
 			tagSourcePresetTags: "tags",
 			tagSourcePresetWeaveTags: "weave_tags",
@@ -1165,18 +1258,18 @@ export const incrementalReadingTranslationOverrides: Record<
 			timeBudgetDesc:
 				"主闸门：估算你每天愿意投入的阅读时间。加大后，在条数软顶内可多排今日材料、多放出订阅新材料。",
 			timeBudgetLabel: "每日时间预算",
-			flowStretchLabel: "心流 stretch",
+			flowStretchLabel: "超载缓冲",
 			flowStretchDesc:
 				"在合理负载之上仍保留在今天的额外空间（默认 +15%）。超出后，低优先级项会自动顺延到次日，不算已读。",
 			enableLoadDeferLabel: "负载自动顺延",
 			enableLoadDeferDesc:
-				"开启后，当日待读总量超过 stretch 上限时，按优先级将尾部项推到后续日期。",
+				"开启后，计划视图在超缓冲时按优先级顺延尾部项；默认只影响负荷预估与今日计划，不改已写入的下次出现日。",
 			dailyReadingPointCapLabel: "每日阅读点上限",
 			dailyReadingPointCapDesc:
 				"条数软顶：防止短文刷屏。实际入队/放出 = 剩余时间 ∩ 剩余条数；只加时间不够时再调此项。",
 			enableHorizonSmoothingLabel: "跨日平滑分配",
 			enableHorizonSmoothingDesc:
-				"将扎堆到期的阅读点分散到未来数天，避免今日堆积、次日骤降。",
+				"在计划视图中把扎堆到期项分散到未来数天；默认不写回磁盘上的下次出现日。",
 			horizonSpreadDaysLabel: "平滑窗口",
 			horizonSpreadDaysDesc: "跨日分配时参考的未来天数（5–14 天）。",
 			unitBlocks: " 个块",
@@ -1194,6 +1287,69 @@ export const incrementalReadingTranslationOverrides: Record<
 				premiumColumnTitle: "高级付费功能",
 				continueBasicReading: "继续使用基础功能",
 				openLicenseSettings: "前往激活授权",
+				activationPrompt: {
+					currentFeaturePrefix: "当前所属功能",
+					close: "关闭",
+					upgradeCta: "升级为Pro获取全部功能",
+					tabs: {
+						basic: "基础使用",
+						premium: "高级支持",
+					},
+					gate: {
+						brandTitle: "WEAVE INCREMENTAL",
+						heading: "激活授权",
+						subtitle: "输入激活码与绑定邮箱，解锁高级版",
+						emailLabel: "绑定邮箱",
+						emailPlaceholder: "name@example.com",
+						codePlaceholder: "XXXX-XXXX-XXXX-XXXX",
+						sponsorNicknameLabel: "赞助人昵称",
+						sponsorNicknameOptional: "选填",
+						sponsorModeNamed: "公开署名",
+						sponsorModeAnonymous: "匿名支持",
+						sponsorNicknameHint: "昵称将展示在公开致谢名单中",
+						sponsorNicknameLockedHint: "昵称已锁定，将用于公开致谢",
+						sponsorNicknamePlaceholder: "2-16 字符，将在致谢名单中展示",
+						sponsorAnonymousNote: "○ 默默支持，昵称不会出现在公开致谢名单",
+						sponsorNicknameShort: "赞助昵称",
+						sponsorNicknamePublicTag: "公示展示",
+						featureCompare: "功能对比",
+						shareRedeem: "分享兑换激活码",
+						activateNow: "立即激活",
+						buyLicense: "购买激活码 →",
+						offlineAssurance: "在断网环境下支持离线激活 · 激活码将与邮箱绑定",
+						offlineActivate: "离线激活",
+						offlineActivateHint:
+							"当前无法联网，可先离线完成绑定；恢复网络后会自动补登记。",
+						backToActivate: "← 返回激活",
+						backToThanks: "← 返回",
+						pluginUnavailable: "无法加载授权模块，请从设置页完成激活。",
+						thanksHeading: "感谢支持",
+						thanksSubtitle: "高级版已解锁，感谢你的支持",
+						thanksAttribution: "将以「{nickname}」署名出现在致谢名单",
+						thanksMeta: "已绑定 {email} · 激活码尾号 {tail}",
+						startUsing: "开始使用",
+						viewCompare: "查看功能对比 →",
+						thanksFooter: "授权信息可随时在设置中查看",
+						successHeading: "激活成功",
+						successSubtitle: "感谢支持，高级版已解锁",
+						successDone: "完成",
+						successFooter: "激活码已与邮箱绑定，昵称将用于公开致谢",
+						receipt: {
+							version: "版本",
+							premium: "高级版",
+							activatedBadge: "已激活",
+							status: "状态",
+							statusActive: "已激活 · 离线可用",
+						},
+					},
+					catalogue: {
+						basicBlurb: "日常增量阅读所需，无需激活。",
+						premiumBlurb: "包含全部基础功能，并解锁更多能力。",
+						shared: "已含",
+						plus: "高级",
+						includesAllBasic: "全部基础功能",
+					},
+				},
 				freeFeatures: {
 					calendarAndMarkdown: {
 						title: "增量阅读日历与 Markdown 阅读点",
@@ -1203,38 +1359,63 @@ export const incrementalReadingTranslationOverrides: Record<
 					topicQueue: {
 						title: "专题与阅读点管理",
 						description:
-							"免费管理增量阅读专题、阅读点优先级、暂停/归档与基础排期操作。",
+							"免费管理增量阅读专题、暂停/归档与基础排期操作。",
 					},
 					basicScheduling: {
 						title: "基础调度与续读",
 						description:
-							"免费使用默认调度策略、今日待读列表、连续阅读与基础复习安排。",
+							"免费使用统一默认节奏、今日待读列表与基础复习安排。",
 					},
-					markdownImport: {
-						title: "Markdown 材料导入",
+					materialImport: {
+						title: "导入阅读材料",
 						description:
-							"免费从 Markdown 文档拆分并导入阅读材料，不包含 PDF/EPUB 章节阅读点导入。",
+							"免费导入 Markdown 文件与块链接、Canvas 文件与节点、Excalidraw 所选元素链接、网页链接等阅读材料；不含 PDF/EPUB 章节阅读点导入。",
+					},
+					readingPointPriority: {
+						title: "设置优先级",
+						description:
+							"免费为阅读点设置与调整优先级，影响今日待读排序与调度偏好。",
+					},
+					readingPointTrace: {
+						title: "阅读点溯源跳转",
+						description:
+							"免费按溯源链接打开并定位到原文、块、Canvas 节点、网页或其它来源位置。",
 					},
 					readingPointOps: {
 						title: "阅读点基础操作",
 						description:
 							"免费执行打开、查看、安排下次复习、移除与基础筛选等日常操作。",
 					},
+					analyticsView: {
+						title: "活跃趋势分析",
+						description:
+							"免费打开分析图表，查看活跃趋势标签页中的概览与材料构成。",
+					},
 					dataManagement: {
 						title: "数据管理与基础设置",
 						description:
-							"免费配置本地数据目录、专题路径，并使用增量阅读数据管理工具。",
+							"免费使用数据管理工具，并配置本地数据目录、专题路径、负荷回拉调参与 Markdown 块聚焦模式。",
 					},
 				},
 				premiumFeatures: {
+					"paragraph-workbench": {
+						title: "段落阅读工作台",
+						description:
+							"增量阅读第二阶段核心操作台：按段落聚焦阅读、排程与续读。",
+					},
+					"paragraph-roam-settings": {
+						title: "段落随机漫游范围",
+						description:
+							"配置段落工作台随机漫游的包含/排除文件夹范围。",
+					},
 					"import-external-reading-points": {
 						title: "导入 PDF/EPUB 阅读点",
 						description:
 							"从 PDF 与 EPUB 导入章节阅读点，并写入阅读点队列与续读信息。",
 					},
 					"scheduling-strategy-settings": {
-						title: "调度策略设置",
-						description: "配置加工流/阅读清单等调度策略与时间预算相关参数。",
+						title: "负载与顺延",
+						description: "调节负载顺延、跨日平滑、超载缓冲与单日出现上限等调度细节。",
 					},
 					"interleave-learning-settings": {
 						title: "交错学习",
@@ -1252,21 +1433,37 @@ export const incrementalReadingTranslationOverrides: Record<
 							"启用标签组先验与跟随模式，结合标签漂移更合理地调整间隔因子。",
 					},
 					"analytics-view": {
-						title: "统计分析视图",
-						description: "提供统计分析图表/摘要，用于复盘学习节奏与材料消耗。",
+						title: "高级分析图表",
+						description:
+							"解锁数量变化、调度时机、优先级矩阵与未来负荷等标签页图表（活跃趋势仍免费）。",
 					},
 					"reading-timer": {
 						title: "阅读计时器",
 						description: "按阅读点累计时长，并可在界面中查看与暂停/恢复。",
 					},
-					"calendar-background-wall": {
-						title: "日历背景墙",
-						description: "支持为增量阅读日历设置背景墙图片，并调整淡化强度。",
-					},
 					"associated-notes": {
 						title: "关联笔记",
 						description:
 							"PDF/EPUB 精选关联笔记；Markdown/网页用来源笔记出链做相关笔记统计与打开。",
+					},
+					"continuous-reading": {
+						title: "连续阅读",
+						description:
+							"展开同文档阅读链，并在今日空闲时提供连续阅读建议。",
+					},
+					"batch-operations": {
+						title: "批量操作",
+						description:
+							"多选阅读点后批量改期、暂停、归档、移除等生命周期操作。",
+					},
+					"calendar-list-options": {
+						title: "日历列表选项",
+						description:
+							"实时排期预览、阅读点类型标签，以及隐藏今日已完成阅读点。",
+					},
+					exclusiveCommunity: {
+						title: "专属社群",
+						description: "加入高级用户专属社群，获取支持、反馈通道与同好交流。",
 					},
 				},
 			},
@@ -1371,7 +1568,8 @@ export const incrementalReadingTranslationOverrides: Record<
 		},
 		irSettings: {
 			addBtn: "Add",
-			advancedTitle: "Advanced scheduling",
+			advancedTitle: "Tag groups",
+			loadTuningTitle: "Load resurfacing & defer",
 			autoSubscribeBulkConfirmMessage:
 				"Detected {count} pending reading materials in the subscribed folder, which exceeds the current threshold of {threshold}.\nFolder: {folder}\nTopic: {deck}\n\nConfirm to continue the bulk import.",
 			autoSubscribeBulkConfirmMultiRuleMessage:
@@ -1418,7 +1616,7 @@ export const incrementalReadingTranslationOverrides: Record<
 			agingMediumDesc: "Balances reading order with resurfacing buried items.",
 			agingMediumLabel: "Medium",
 			agingStrengthDesc:
-				"Controls how strongly long-unprocessed items are pulled back to the front.",
+				"How strongly long-idle items resurface in plan ranking (calendar day load and order).",
 			agingStrengthLabel: "Resurfacing strength",
 			deleteBtn: "Delete",
 			followAsk: "Ask every time",
@@ -1444,18 +1642,20 @@ export const incrementalReadingTranslationOverrides: Record<
 			interleaveHintCloseLabel: "Close guide",
 			interleaveHintConfirm: "Got it",
 			interleaveTitle: "Interleaving",
+			interleaveLockedDesc:
+				"After activation, similar topics are gently spread apart without overriding priority or the daily budget.",
 			intervalFactorDesc:
-				"Controls how quickly intervals grow for incremental-reading items.",
-			intervalFactorLabel: "Default interval factor",
+				"Controls how quickly review intervals grow after completions.",
+			intervalFactorLabel: "Interval growth speed",
 			learnAheadDesc:
 				"How many days ahead to look when surfacing upcoming reading items.",
 			learnAheadLabel: "Learn-ahead window",
 			maxAppearancesDesc:
-				"Limits how many times the same block can appear in one day.",
+				"Soft daily cap for how often the same reading point may re-enter today’s queue; the main path schedules by calendar day.",
 			maxAppearancesLabel: "Max appearances per day",
 			maxConsecutiveDesc:
-				"This is a soft threshold: going past it lowers the topic's rank instead of forcing a switch.",
-			maxConsecutiveLabel: "Soft same-topic threshold",
+				"Going past this soft threshold lowers the topic's rank instead of forcing a switch. Values between 2 and 4 are usually balanced.",
+			maxConsecutiveLabel: "Same-topic streak limit (soft)",
 			maxIntervalDesc:
 				"Prevents a single item from growing beyond this interval.",
 			maxIntervalLabel: "Maximum interval",
@@ -1463,19 +1663,19 @@ export const incrementalReadingTranslationOverrides: Record<
 				"More strongly postpones unprocessed items to free up attention.",
 			postponeAggressiveLabel: "Aggressive",
 			postponeDesc:
-				"Controls how unprocessed items are pushed back after the current round.",
-			postponeGentleDesc: "Slightly postpones unprocessed items.",
+				"When load-based defer is on, adjusts overload buffer: gentle keeps default, aggressive defers earlier, off widens the buffer. Does not rewrite committed next-due dates.",
+			postponeGentleDesc: "Keep default buffer; defer when over budget.",
 			postponeGentleLabel: "Gentle",
 			postponeLabel: "Auto-postpone strategy",
-			postponeOffDesc: "Do not auto-postpone; keep the original schedule.",
+			postponeOffDesc: "Widen buffer to reduce automatic defer pressure.",
 			postponeOffLabel: "Off",
 			priorityHalfLifeDesc:
-				"Controls how quickly priority bonuses decay over time.",
-			priorityHalfLifeLabel: "Priority half-life",
+				"How quickly priority bonuses fade; shorter values return old high-priority items to normal sooner.",
+			priorityHalfLifeLabel: "Priority decay days",
 			reviewThresholdDesc:
 				"Reference threshold for when content should enter focused review.",
 			reviewThresholdLabel: "Review threshold",
-			scheduleTitle: "Core scheduling",
+			scheduleTitle: "Scheduling parameters",
 			readingTargetTitle: "New reading point defaults",
 			readingTargetInboxLabel: "Default inbox topic",
 			readingTargetInboxDesc:
@@ -1487,30 +1687,24 @@ export const incrementalReadingTranslationOverrides: Record<
 			markdownBlockFocusModeTitle: "Markdown focused reading",
 			markdownBlockFocusModeLabel: "Enable block focus mode",
 			markdownBlockFocusModeDesc:
-				"Off by default. When enabled, dims inactive text/annotation blocks; click or move the cursor to switch. Videos and images always stay fully visible. Opening a reading point seeds the initial block, then you can switch freely. The enabled state is persisted.",
-			strategyDesc: "Choose how incremental-reading content should be ordered.",
-			strategyHintProcessing:
-				"Processing-flow mode prioritizes finishing material you are actively working through.",
-			strategyHintReadingList:
-				"Reading-list mode emphasizes continuous reading and reduces repeated resurfacing of the same block.",
-			strategyLabel: "Scheduling strategy",
-			strategyProcessingDesc:
-				"Pushes currently active material forward and reduces context switching.",
-			strategyProcessingLabel: "Processing flow",
-			strategyReadingListDesc:
-				"Favors steady list-based reading and smoother linear progress.",
-			strategyReadingListLabel: "Reading list",
-			strategyTitle: "Scheduling strategy",
+				"Off by default. Dims everything outside the current block; click or move the cursor to focus that block. Images and videos stay fully visible.",
+			strategyLockedDesc:
+				"After activation, tune load defer, horizon smoothing, overload buffer, and daily appearance caps.",
+			strategyTitle: "Load & deferral",
+			autoSubscribeLockedDesc:
+				"After activation, watch Markdown folders in the vault and auto-admit matching material into incremental reading.",
 			tagGroupFollowDesc:
 				"Controls whether matched content should adopt the matched tag group’s scheduling behavior.",
 			tagGroupFollowLabel: "Follow tag-group settings",
 			tagGroupPriorDesc:
 				"Allows different tag groups to use separate scheduling preferences and resolve conflicts by priority.",
 			tagGroupPriorLabel: "Enable tag-group priority",
+			tagGroupLockedDesc:
+				"After activation, give tag groups their own scheduling preferences and resolve conflicts by priority. (Still being improved.)",
 			tagSourceTitle: "Tag sync",
 			tagSourceMarkdownYamlKeyLabel: "Markdown tags YAML property",
 			tagSourceMarkdownYamlKeyDesc:
-				"Markdown reading points read and write tags from this frontmatter property, synced both ways with the reading point. Default is weave_tags for existing data; switch to Obsidian-native tags to share with graph/search. When switching to tags, make sure unrelated graph tags will not drive IR scheduling. PDF / EPUB / web links always use reading-point tags.",
+				"Markdown reading points read/write tags from this frontmatter property. Default weave_tags; use tags to share with graph/search. PDF / EPUB / web always use reading-point tags.",
 			tagSourceMarkdownYamlKeyPlaceholder: "e.g. tags or weave_tags",
 			tagSourcePresetTags: "tags",
 			tagSourcePresetWeaveTags: "weave_tags",
@@ -1519,18 +1713,18 @@ export const incrementalReadingTranslationOverrides: Record<
 			timeBudgetDesc:
 				"Primary gate: how much reading time you want each day. Raising it admits more of today’s queue and folder-subscription releases within the count soft cap.",
 			timeBudgetLabel: "Daily time budget",
-			flowStretchLabel: "Flow stretch",
+			flowStretchLabel: "Overload buffer",
 			flowStretchDesc:
 				"Extra room above your baseline that can still stay on today (default +15%). Beyond that, lower-priority items defer to later days without being marked done.",
 			enableLoadDeferLabel: "Load-based defer",
 			enableLoadDeferDesc:
-				"When today’s due load exceeds the stretch ceiling, defer lower-priority items to later dates by priority.",
+				"When today’s due load exceeds the buffer ceiling, the plan view defers lower-priority items. By default this affects load estimates and today’s plan only—not committed next-due dates on disk.",
 			dailyReadingPointCapLabel: "Daily reading-point cap",
 			dailyReadingPointCapDesc:
 				"Count soft cap against short-item floods. Actual queue/admission = remaining minutes ∩ remaining count; raise this only when time alone is not enough.",
 			enableHorizonSmoothingLabel: "Horizon smoothing",
 			enableHorizonSmoothingDesc:
-				"Spread bunched due items across upcoming days to avoid cliffs like “many today, few tomorrow”.",
+				"In the plan view, spread bunched due items across upcoming days. By default this does not rewrite next-due dates on disk.",
 			horizonSpreadDaysLabel: "Smoothing window",
 			horizonSpreadDaysDesc:
 				"How many upcoming days to use when redistributing load (5–14 days).",
@@ -1550,6 +1744,73 @@ export const incrementalReadingTranslationOverrides: Record<
 				premiumColumnTitle: "Premium features",
 				continueBasicReading: "Continue with free features",
 				openLicenseSettings: "Open license settings",
+				activationPrompt: {
+					currentFeaturePrefix: "Current feature",
+					close: "Close",
+					upgradeCta: "Upgrade to Pro for all features",
+					tabs: {
+						basic: "Basic",
+						premium: "Premium",
+					},
+					gate: {
+						brandTitle: "WEAVE INCREMENTAL",
+						heading: "Activate license",
+						subtitle: "Enter your activation code and bound email to unlock Premium",
+						emailLabel: "Bound email",
+						emailPlaceholder: "name@example.com",
+						codePlaceholder: "XXXX-XXXX-XXXX-XXXX",
+						sponsorNicknameLabel: "Sponsor nickname",
+						sponsorNicknameOptional: "Optional",
+						sponsorModeNamed: "Public name",
+						sponsorModeAnonymous: "Anonymous",
+						sponsorNicknameHint: "Shown on the public thanks list",
+						sponsorNicknameLockedHint:
+							"Nickname is locked and will appear on the public thanks list",
+						sponsorNicknamePlaceholder: "2–16 characters, shown on the thanks list",
+						sponsorAnonymousNote:
+							"○ Silent support — your name won’t appear on the public thanks list",
+						sponsorNicknameShort: "Sponsor name",
+						sponsorNicknamePublicTag: "Public",
+						featureCompare: "Compare features",
+						shareRedeem: "Redeem by sharing",
+						activateNow: "Activate now",
+						buyLicense: "Buy a code →",
+						offlineAssurance:
+							"Offline activation works without a network · Code binds to your email",
+						offlineActivate: "Activate offline",
+						offlineActivateHint:
+							"You're offline. Bind locally now; device registration completes automatically when you're back online.",
+						backToActivate: "← Back to activation",
+						backToThanks: "← Back",
+						pluginUnavailable: "License module unavailable. Please activate from Settings.",
+						thanksHeading: "Thank you",
+						thanksSubtitle: "Premium is unlocked — thank you for your support",
+						thanksAttribution: "You'll appear as 「{nickname}」 on the thanks list",
+						thanksMeta: "Bound to {email} · Code ends in {tail}",
+						startUsing: "Get started",
+						viewCompare: "View feature comparison →",
+						thanksFooter: "You can review license details anytime in Settings",
+						successHeading: "Activated",
+						successSubtitle: "Thank you — Premium is unlocked",
+						successDone: "Done",
+						successFooter:
+							"Your activation code is bound to your email; your nickname will appear on the public thanks list",
+						receipt: {
+							version: "Edition",
+							premium: "Premium",
+							activatedBadge: "Active",
+							status: "Status",
+							statusActive: "Active · available offline",
+						},
+					},
+					catalogue: {
+						basicBlurb: "Everything you need for daily incremental reading—no activation required.",
+						premiumBlurb: "Includes all basic features, and unlocks more.",
+						shared: "Included",
+						plus: "Premium",
+						includesAllBasic: "All basic features",
+					},
+				},
 				freeFeatures: {
 					calendarAndMarkdown: {
 						title: "Incremental-reading calendar and Markdown reading points",
@@ -1559,39 +1820,64 @@ export const incrementalReadingTranslationOverrides: Record<
 					topicQueue: {
 						title: "Topic and reading-point management",
 						description:
-							"Manage IR topics, reading-point priority, suspend/archive actions, and basic scheduling for free.",
+							"Manage IR topics, suspend/archive actions, and basic scheduling for free.",
 					},
 					basicScheduling: {
 						title: "Basic scheduling and resume",
 						description:
-							"Use default scheduling, today's queue, continuous reading, and basic review planning for free.",
+							"Use the universal default rhythm, today's queue, and basic review planning for free.",
 					},
-					markdownImport: {
-						title: "Markdown material import",
+					materialImport: {
+						title: "Import reading materials",
 						description:
-							"Split and import Markdown materials for free. PDF/EPUB chapter reading-point import is not included.",
+							"Import Markdown files and block links, Canvas files and nodes, Excalidraw selected-element links, web links, and similar materials for free. PDF/EPUB chapter reading-point import is not included.",
+					},
+					readingPointPriority: {
+						title: "Set priority",
+						description:
+							"Set and adjust reading-point priority for free; it affects today's queue order and scheduling preference.",
+					},
+					readingPointTrace: {
+						title: "Source-trace jump",
+						description:
+							"Open and jump to the source via the trace link—original notes, blocks, Canvas nodes, web pages, and other locations—for free.",
 					},
 					readingPointOps: {
 						title: "Basic reading-point actions",
 						description:
 							"Open, inspect, reschedule, remove, and filter reading points with the standard daily workflow for free.",
 					},
+					analyticsView: {
+						title: "Activity-trend analytics",
+						description:
+							"Open analytics for free and use the activity-trend tab overview and material composition.",
+					},
 					dataManagement: {
 						title: "Data management and basic settings",
 						description:
-							"Configure local data folders, topic paths, and use incremental-reading data management tools for free.",
+							"Use data management tools for free, and configure local data folders, topic paths, load-tuning knobs, and Markdown block focus mode.",
 					},
 				},
 				premiumFeatures: {
+					"paragraph-workbench": {
+						title: "Paragraph reading workbench",
+						description:
+							"Phase-2 core workbench for focused paragraph reading, scheduling, and resume.",
+					},
+					"paragraph-roam-settings": {
+						title: "Paragraph random-roam scope",
+						description:
+							"Configure include/exclude folders for paragraph workbench random roam.",
+					},
 					"import-external-reading-points": {
 						title: "Import PDF/EPUB reading points",
 						description:
 							"Import chapter reading points from PDF and EPUB into the queue and resume metadata.",
 					},
 					"scheduling-strategy-settings": {
-						title: "Scheduling strategy settings",
+						title: "Load & deferral",
 						description:
-							"Configure processing-flow/reading-list strategies and time-budget parameters.",
+							"Tune load defer, horizon smoothing, overload buffer, and daily appearance caps.",
 					},
 					"interleave-learning-settings": {
 						title: "Interleaving",
@@ -1609,24 +1895,39 @@ export const incrementalReadingTranslationOverrides: Record<
 							"Enable tag-group priors and follow modes to adjust interval factors more intelligently.",
 					},
 					"analytics-view": {
-						title: "Analytics view",
+						title: "Advanced analytics charts",
 						description:
-							"Review charts and summaries for pacing and material consumption.",
+							"Unlock quantity, timing, priority-matrix, and future-load chart tabs (activity trend stays free).",
 					},
 					"reading-timer": {
 						title: "Reading timer",
 						description:
 							"Track per-reading-point duration with pause/resume controls in the UI.",
 					},
-					"calendar-background-wall": {
-						title: "Calendar background wall",
-						description:
-							"Set a custom background image for the IR calendar and tune its fade intensity.",
-					},
 					"associated-notes": {
 						title: "Associated notes",
 						description:
 							"Curated linked notes for PDF/EPUB; outbound-link related notes for Markdown/web carriers.",
+					},
+					"continuous-reading": {
+						title: "Continuous reading",
+						description:
+							"Expand same-document reading chains and get continue-reading suggestions when today is clear.",
+					},
+					"batch-operations": {
+						title: "Batch operations",
+						description:
+							"Multi-select reading points for batch reschedule, suspend, archive, and remove actions.",
+					},
+					"calendar-list-options": {
+						title: "Calendar list options",
+						description:
+							"Realtime scheduling preview, reading-point type labels, and hide today's completed items.",
+					},
+					exclusiveCommunity: {
+						title: "Exclusive community",
+						description:
+							"Join the premium-only community for support, feedback, and peer discussion.",
 					},
 				},
 			},

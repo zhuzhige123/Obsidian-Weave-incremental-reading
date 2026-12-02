@@ -30,6 +30,7 @@ export function openIRPremiumFeaturePreview(
 	popoverComponent = mount(IRPremiumFeaturePopover, {
 		target: hostEl,
 		props: {
+			app,
 			open: true,
 			featureId: normalizedFeatureId,
 			onClose: () => {
@@ -41,8 +42,6 @@ export function openIRPremiumFeaturePreview(
 			},
 		},
 	});
-
-	void app;
 }
 
 export function closeIRPremiumFeaturePreview(): boolean {

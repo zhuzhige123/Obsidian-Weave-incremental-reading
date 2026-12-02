@@ -16,6 +16,7 @@ export interface AddReadingTargetModalObsidianOptions {
 	initialTitle?: string;
 	initialDeckId?: string;
 	initialCanvasTextCandidates?: string[];
+	initialPriorityUi?: number;
 	scheduleDate?: Date;
 	defaultScheduleMode?: ReadingTargetScheduleMode;
 	onClose?: () => void;
@@ -58,6 +59,7 @@ export class AddReadingTargetModalObsidian extends Modal {
 				initialDeckId: this.options.initialDeckId || "",
 				initialCanvasTextCandidates:
 					this.options.initialCanvasTextCandidates || [],
+				initialPriorityUi: this.options.initialPriorityUi,
 				initialScheduleDate: this.options.scheduleDate || new Date(),
 				defaultScheduleMode: this.options.defaultScheduleMode,
 				headerActionsEl: headerActionsEl!,

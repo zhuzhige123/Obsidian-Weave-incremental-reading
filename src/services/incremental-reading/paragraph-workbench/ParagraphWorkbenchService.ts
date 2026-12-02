@@ -4,20 +4,18 @@ import { openCreateIRTopicModal } from "../../../modals/CreateIRTopicModal";
 import {
 	createDefaultIRBlock,
 	generateIRBlockId,
-	migrateToIRBlockV4,
+	type IRBlockV4,
 } from "../../../types/ir-types";
 import { i18n } from "../../../utils/i18n";
 import { logger } from "../../../utils/logger";
 import { generateReadingUUID } from "../../../utils/reading-utils";
 import { readString } from "../../../utils/unknown-record";
 import { isDetachedEditorTempFilePath } from "../../editor/editor-temp-file-policy";
-import { resolveEpubHost } from "../../epub-integration/epub-host";
 import {
 	isWeaveMemoryHostAvailable,
 	resolveWeaveMemoryHost,
 } from "../../weave-integration/weave-memory-host";
 import { IREpubBookmarkTaskService } from "../IREpubBookmarkTaskService";
-import { IRPointStorageService } from "../IRPointStorageService";
 import { IRPointWriteService } from "../IRPointWriteService";
 import {
 	broadcastPriorityChangeUpdate,
@@ -54,16 +52,65 @@ import {
 	reloadParagraphWorkbenchSession,
 } from "./paragraph-content-providers";
 import {
-	type ParagraphScheduleIntervalDays,
+	popParagraphRoamHistory,
+	pushParagraphRoamHistory,
+	type ParagraphRoamHistoryEntry,
+} from "./paragraph-roam-history";
+import {
+	buildParagraphRoamContextScope,
+	isParagraphRoamModeActive,
+	normalizeParagraphRoamMode,
+	resolveParagraphRoamScopeForMode,
+	type ParagraphRoamMode,
+} from "./paragraph-roam-mode";
+import {
+	buildParagraphRoamOpenInput,
+	pickRandomParagraphRoam,
+} from "./paragraph-roam-picker";
+import {
+	normalizeParagraphRoamScope,
+	type ParagraphRoamScope,
+} from "./paragraph-roam-scope";
+import {
+	addParagraphRoamSeenKey,
+	listParagraphRoamSeenExcludeKeys,
+	softResetParagraphRoamSeen,
+} from "./paragraph-roam-seen";
+import {
+	resolvePointBindingForSegment,
+	resolvePointBindingFromChunks,
+} from "./paragraph-point-resolve";
+import {
 	buildParagraphWorkbenchDisplay,
 	clampParagraphPriorityUi,
-	normalizeParagraphScheduleIntervalDays,
 } from "./paragraph-reading-shell";
 import {
-	estimateSegmentReadingSeconds,
-	recordLegacyBlockInteraction,
-	resolveTopicQueueProgress,
-} from "./paragraph-workbench-queue";
+	previewParagraphScheduleMenu,
+	type ParagraphWorkbenchSchedulePreview,
+} from "./paragraph-workbench-schedule-menu";
+import {
+	buildScheduleModePreviewInput,
+	computeScheduleMenuActionBlock,
+	persistScheduleMenuActionL0,
+	recordScheduleMenuActionInteraction,
+} from "../IRScheduleModeMutationService";
+import {
+	POSTPONE_MAX_COUNT,
+	canPostponeBlock,
+	getManualPostponeCount,
+	type IRScheduleMenuAction,
+} from "../IRScheduleModePreviewService";
+import { persistBlockScheduleState } from "../IRPointScheduleMutator";
+import { getLocalTodayDateKey } from "../IRScheduleRefreshService";
+import { resolveTopicQueueProgress } from "./paragraph-workbench-queue";
+import {
+	cloneIRBlockV4,
+	popProgressUndoEntry,
+	pushProgressUndoEntry,
+	type ParagraphWorkbenchProgressUndoEntry,
+	type ParagraphWorkbenchProgressUndoKind,
+	type ParagraphWorkbenchUndoAnchor,
+} from "./paragraph-workbench-undo";
 import type {
 	ParagraphWorkbenchOpenInput,
 	ParagraphWorkbenchReadingTargetDraft,
@@ -73,9 +120,29 @@ import type {
 export class ParagraphWorkbenchService {
 	private session: ParagraphWorkbenchSession | null = null;
 	private priorityUi = 5;
-	private scheduleIntervalDays: ParagraphScheduleIntervalDays = 7;
+	/** Last known next-rep timestamp for the bound reading point (ms). */
+	private registeredNextRepDate = 0;
+	private registeredPostponeCount = 0;
 	private registeredPointId: string | null = null;
+	/** Document-level topic affiliation (sourceFiles / majority), distinct from point deck. */
+	private documentTopicId: string | null = null;
+	private documentTopicName: string | null = null;
 	private segmentSyncInFlight: Promise<void> | null = null;
+	/** Active pick scope (derived from mode + context). */
+	private roamScope: ParagraphRoamScope = normalizeParagraphRoamScope(null);
+	/** Entry scope frozen at open (folder / file from file-explorer). */
+	private roamContextScope: ParagraphRoamScope = normalizeParagraphRoamScope(null);
+	private roamMode: ParagraphRoamMode = "off";
+	private roamInFlight: Promise<ParagraphWorkbenchSession | null> | null = null;
+	/** Back-stack of prior roam stops (most recent last), capped at 5. */
+	private roamHistory: ParagraphRoamHistoryEntry[] = [];
+	/** Session-only seen keys, bucketed by roam mode. */
+	private roamSeenByMode: Record<"context" | "vault", Set<string>> = {
+		context: new Set(),
+		vault: new Set(),
+	};
+	/** Session-only undo for 推进 / 推迟 / 归档 (max 3). */
+	private progressUndoStack: ParagraphWorkbenchProgressUndoEntry[] = [];
 
 	constructor(private readonly app: App) {}
 
@@ -102,19 +169,26 @@ export class ParagraphWorkbenchService {
 		return this.priorityUi;
 	}
 
-	getScheduleIntervalDays(): ParagraphScheduleIntervalDays {
-		return this.scheduleIntervalDays;
+	/** True when the current segment is bound to an IR reading point. */
+	hasRegisteredPoint(): boolean {
+		return Boolean(this.registeredPointId);
+	}
+
+	getRegisteredPointId(): string | null {
+		return this.registeredPointId;
+	}
+
+	getRegisteredPostponeCount(): number {
+		return this.registeredPostponeCount;
+	}
+
+	/** Session undo depth for 推进 / 推迟 / 归档 (0–3). */
+	getProgressUndoCount(): number {
+		return this.progressUndoStack.length;
 	}
 
 	setPriorityUi(value: unknown): void {
 		this.priorityUi = clampParagraphPriorityUi(value, this.priorityUi);
-	}
-
-	setScheduleIntervalDays(days: unknown): void {
-		this.scheduleIntervalDays = normalizeParagraphScheduleIntervalDays(
-			days,
-			this.scheduleIntervalDays,
-		);
 	}
 
 	subscribeProjectionScheduleRefresh(onUpdated: () => void): () => void {
@@ -127,23 +201,357 @@ export class ParagraphWorkbenchService {
 		);
 	}
 
+	getRoamScope(): ParagraphRoamScope {
+		return this.roamScope;
+	}
+
+	getRoamContextScope(): ParagraphRoamScope {
+		return this.roamContextScope;
+	}
+
+	getRoamMode(): ParagraphRoamMode {
+		return this.roamMode;
+	}
+
+	isRoamNavigationActive(): boolean {
+		return isParagraphRoamModeActive(this.roamMode);
+	}
+
+	/**
+	 * Mode switch only — does not jump paragraphs.
+	 * Keeps entry contextScope; vault uses excludes only. Seen is per-mode.
+	 */
+	setRoamMode(mode: ParagraphRoamMode): void {
+		const next = normalizeParagraphRoamMode(mode);
+		if (this.roamMode === next) {
+			return;
+		}
+		this.roamMode = next;
+		if (isParagraphRoamModeActive(next)) {
+			this.roamScope = resolveParagraphRoamScopeForMode(
+				next,
+				this.roamContextScope,
+			);
+			this.markCurrentRoamSeen();
+		}
+	}
+
+	/** @deprecated Use {@link setRoamMode}. */
+	setRoamNavigationActive(active: boolean): void {
+		this.setRoamMode(active ? "context" : "off");
+	}
+
+	getRoamHistoryDepth(): number {
+		return this.roamHistory.length;
+	}
+
+	clearRoamHistory(): void {
+		this.roamHistory = [];
+		this.roamSeenByMode = {
+			context: new Set(),
+			vault: new Set(),
+		};
+	}
+
+	/**
+	 * Update entry context (and active scope when roaming).
+	 * Prefer open()-time freeze; used when settings supply default excludes.
+	 */
+	setRoamScope(scope?: Partial<ParagraphRoamScope> | null): void {
+		const next = normalizeParagraphRoamScope(scope);
+		const prev = this.roamContextScope;
+		const changed =
+			prev.includeFolders.join("\0") !== next.includeFolders.join("\0") ||
+			prev.excludeFolders.join("\0") !== next.excludeFolders.join("\0");
+		this.roamContextScope = next;
+		if (isParagraphRoamModeActive(this.roamMode)) {
+			this.roamScope = resolveParagraphRoamScopeForMode(
+				this.roamMode,
+				this.roamContextScope,
+			);
+		} else {
+			this.roamScope = next;
+		}
+		if (changed) {
+			this.clearRoamHistory();
+		}
+	}
+
 	async open(
 		input: ParagraphWorkbenchOpenInput,
+		options?: { retainRoamHistory?: boolean },
 	): Promise<ParagraphWorkbenchSession | null> {
-		this.session = await createParagraphWorkbenchSession(this.app, input);
-		this.registeredPointId = input.pointId ?? null;
-		if (!this.session?.topicId) {
+		if (!options?.retainRoamHistory) {
+			this.progressUndoStack = [];
+			const entryScope = input.roamScope
+				? normalizeParagraphRoamScope(input.roamScope)
+				: buildParagraphRoamContextScope({
+						entryPath: input.sourcePath,
+						excludeFolders: this.roamContextScope.excludeFolders,
+					});
+			const prevContext = this.roamContextScope;
+			const contextChanged =
+				prevContext.includeFolders.join("\0") !==
+					entryScope.includeFolders.join("\0") ||
+				prevContext.excludeFolders.join("\0") !==
+					entryScope.excludeFolders.join("\0");
+			this.roamContextScope = entryScope;
+			const requestedMode = input.roamMode
+				? normalizeParagraphRoamMode(input.roamMode)
+				: input.roamNavigation
+					? "context"
+					: "off";
+			if (contextChanged || !isParagraphRoamModeActive(requestedMode)) {
+				if (contextChanged || requestedMode === "off") {
+					this.clearRoamHistory();
+				}
+			}
+			this.roamMode = requestedMode;
+			if (isParagraphRoamModeActive(requestedMode)) {
+				this.roamScope = resolveParagraphRoamScopeForMode(
+					requestedMode,
+					this.roamContextScope,
+				);
+			} else {
+				this.roamScope = this.roamContextScope;
+			}
+		} else if (input.roamNavigation || input.roamMode) {
+			const requestedMode = input.roamMode
+				? normalizeParagraphRoamMode(input.roamMode)
+				: "context";
+			if (isParagraphRoamModeActive(requestedMode)) {
+				this.roamMode = requestedMode;
+				this.roamScope = resolveParagraphRoamScopeForMode(
+					requestedMode,
+					this.roamContextScope,
+				);
+			}
+		}
+		const nextSession = await createParagraphWorkbenchSession(this.app, input);
+		if (!nextSession) {
+			// Keep the current stop (e.g. roamBack to a deleted/empty note).
+			return this.session;
+		}
+		this.session = nextSession;
+		// Document affiliation baseline; point binding may override chrome topic.
+		this.documentTopicId = this.session.topicId
+			? String(this.session.topicId)
+			: null;
+		this.documentTopicName = this.session.topicName
+			? String(this.session.topicName)
+			: null;
+		this.registeredPointId = null;
+		if (this.session.pointId) {
+			this.session = {
+				...this.session,
+				pointId: undefined,
+			};
+		}
+		if (!this.documentTopicId) {
 			await this.resolveDocumentTopicAffiliation();
 		}
+		// Always resolve from segment content (block id / lines) — never trust sticky pointId.
+		await this.resolvePointForCurrentSegment();
+		await this.syncControlsFromRegisteredPoint();
 		await this.refreshSessionQueueProgress();
-		if (!this.registeredPointId) {
-			await this.resolvePointForCurrentSegment();
+		if (this.isRoamNavigationActive()) {
+			this.markCurrentRoamSeen();
 		}
-		await this.syncPriorityFromRegisteredPoint();
 		return this.session;
 	}
 
+	/**
+	 * Cross-file random jump. Never auto-adds a reading point — user must use
+	 *「添加到增量阅读」explicitly. Pushes the current stop onto the back-stack.
+	 */
+	async roamRandom(options?: {
+		excludeDataRoot?: string;
+	}): Promise<ParagraphWorkbenchSession | null> {
+		if (this.roamInFlight) {
+			return this.roamInFlight;
+		}
+		this.roamInFlight = this.runRoamRandom(options).finally(() => {
+			this.roamInFlight = null;
+		});
+		return this.roamInFlight;
+	}
+
+	/**
+	 * Restore the most recent roam stop (「上一则」). Does not push current.
+	 */
+	async roamBack(): Promise<ParagraphWorkbenchSession | null> {
+		const { entry, history } = popParagraphRoamHistory(this.roamHistory);
+		if (!entry) {
+			new Notice(i18n.t("irParagraphWorkbench.roamHistoryEmpty"), 2500);
+			return this.session;
+		}
+		this.roamHistory = history;
+		if (!isParagraphRoamModeActive(this.roamMode)) {
+			this.roamMode = "context";
+			this.roamScope = resolveParagraphRoamScopeForMode(
+				"context",
+				this.roamContextScope,
+			);
+		}
+		const scope = normalizeParagraphRoamScope(this.roamScope);
+		const before = this.session;
+		const opened = await this.open(
+			{
+				...buildParagraphRoamOpenInput(entry, scope),
+				roamMode: this.roamMode,
+			},
+			{
+				retainRoamHistory: true,
+			},
+		);
+		// open() keeps the prior session when the target note is missing/empty.
+		if (!opened || opened === before) {
+			this.roamHistory = pushParagraphRoamHistory(this.roamHistory, entry);
+			new Notice(i18n.t("irParagraphWorkbench.roamOpenFailed"), 3000);
+			return this.session;
+		}
+		return opened;
+	}
+
+	private captureCurrentRoamHistoryEntry(): ParagraphRoamHistoryEntry | null {
+		if (!this.session || this.session.sourceType !== "markdown") {
+			return null;
+		}
+		const sourcePath = resolveParagraphWorkbenchSourcePath(
+			this.session.sourcePath,
+		);
+		if (!sourcePath || isDetachedEditorTempFilePath(sourcePath)) {
+			return null;
+		}
+		return {
+			sourcePath,
+			segmentIndex: Math.max(0, Math.floor(this.session.currentIndex) || 0),
+		};
+	}
+
+	private getActiveRoamSeenKeys(): Set<string> {
+		if (this.roamMode === "vault") {
+			return this.roamSeenByMode.vault;
+		}
+		return this.roamSeenByMode.context;
+	}
+
+	private setActiveRoamSeenKeys(next: Set<string>): void {
+		if (this.roamMode === "vault") {
+			this.roamSeenByMode.vault = next;
+			return;
+		}
+		this.roamSeenByMode.context = next;
+	}
+
+	private markCurrentRoamSeen(): void {
+		if (!isParagraphRoamModeActive(this.roamMode)) {
+			return;
+		}
+		this.setActiveRoamSeenKeys(
+			addParagraphRoamSeenKey(
+				this.getActiveRoamSeenKeys(),
+				this.captureCurrentRoamHistoryEntry(),
+			),
+		);
+	}
+
+	private async runRoamRandom(options?: {
+		excludeDataRoot?: string;
+	}): Promise<ParagraphWorkbenchSession | null> {
+		if (!isParagraphRoamModeActive(this.roamMode)) {
+			this.roamMode = "context";
+			this.roamScope = resolveParagraphRoamScopeForMode(
+				"context",
+				this.roamContextScope,
+			);
+		}
+		const scope = normalizeParagraphRoamScope(this.roamScope);
+		const leaving = this.captureCurrentRoamHistoryEntry();
+		// Segment-level seen excludes the current stop; do not drop the whole note
+		// (same-file other paragraphs and single-file scopes must remain reachable).
+		const pickOptions = {
+			scope,
+			excludeDataRoot: options?.excludeDataRoot,
+		};
+		let seenKeys = this.getActiveRoamSeenKeys();
+		let excludeKeys = listParagraphRoamSeenExcludeKeys(
+			seenKeys,
+			leaving ? [leaving] : null,
+		);
+		let pick = await pickRandomParagraphRoam(this.app, {
+			...pickOptions,
+			excludeKeys,
+		});
+		// Soft cycle only when other session stops can be cleared (not a 1-paragraph vault).
+		if (!pick) {
+			const keepers = leaving ? [leaving] : null;
+			const resetSeen = softResetParagraphRoamSeen(keepers);
+			if (seenKeys.size > resetSeen.size) {
+				this.setActiveRoamSeenKeys(resetSeen);
+				seenKeys = resetSeen;
+				excludeKeys = listParagraphRoamSeenExcludeKeys(seenKeys);
+				new Notice(i18n.t("irParagraphWorkbench.roamCycleRestart"), 2500);
+				pick = await pickRandomParagraphRoam(this.app, {
+					...pickOptions,
+					excludeKeys,
+				});
+			}
+		}
+		if (!pick) {
+			const emptyKey =
+				this.roamMode === "vault"
+					? "irParagraphWorkbench.roamEmptyVault"
+					: "irParagraphWorkbench.roamEmptyContext";
+			new Notice(i18n.t(emptyKey), 3500);
+			return this.session;
+		}
+		const before = this.session;
+		const opened = await this.open(
+			{
+				...buildParagraphRoamOpenInput(pick, scope),
+				roamMode: this.roamMode,
+			},
+			{
+				retainRoamHistory: true,
+			},
+		);
+		if (!opened || opened === before) {
+			new Notice(i18n.t("irParagraphWorkbench.roamOpenFailed"), 3000);
+			return this.session;
+		}
+		if (leaving) {
+			this.roamHistory = pushParagraphRoamHistory(this.roamHistory, leaving);
+			this.setActiveRoamSeenKeys(
+				addParagraphRoamSeenKey(this.getActiveRoamSeenKeys(), leaving),
+			);
+		}
+		return opened;
+	}
+
+	/**
+	 * Header 「上一则 / 下一则」.
+	 * In roam navigation: next = random (push history), prev = history pop.
+	 * Otherwise: in-file sequential segments.
+	 */
 	async navigateRelative(
+		direction: -1 | 1,
+		roamOptions?: { excludeDataRoot?: string },
+	): Promise<ParagraphWorkbenchSession | null> {
+		if (!this.session) {
+			return null;
+		}
+		if (this.isRoamNavigationActive()) {
+			if (direction < 0) {
+				return this.roamBack();
+			}
+			return this.roamRandom(roamOptions);
+		}
+		return this.navigateSequential(direction);
+	}
+
+	/** In-file sequential only (used by IR 「推进下一段」). */
+	private async navigateSequential(
 		direction: -1 | 1,
 	): Promise<ParagraphWorkbenchSession | null> {
 		if (!this.session) {
@@ -154,27 +562,46 @@ export class ParagraphWorkbenchService {
 			this.session,
 			direction,
 		);
-		if (next) {
-			this.session = next;
-			this.registeredPointId = next.pointId ?? null;
-			await this.resolvePointForCurrentSegment();
-			await this.syncPriorityFromRegisteredPoint();
-			await this.refreshSessionQueueProgress();
+		if (!next) {
+			new Notice(
+				direction > 0
+					? i18n.t("irParagraphWorkbench.noNextSegment")
+					: i18n.t("irParagraphWorkbench.noPrevSegment"),
+				2500,
+			);
+			return this.session;
 		}
+		this.session = {
+			...next,
+			pointId: undefined,
+		};
+		this.registeredPointId = null;
+		await this.resolvePointForCurrentSegment();
+		await this.syncControlsFromRegisteredPoint();
+		await this.refreshSessionQueueProgress();
 		return this.session;
 	}
 
+	/**
+	 * IR study advance: apply materials-list「正常」schedule for the bound point,
+	 * mark today completed, then move to the next sequential segment.
+	 * Unbound paragraphs must use navigate (「下一则」), not this.
+	 */
 	async pushNextSegment(): Promise<ParagraphWorkbenchSession | null> {
-		await this.recordCurrentSegmentProgress();
-		const next = await this.navigateRelative(1);
-		if (next) {
-			await refreshIRAfterWorkbenchScheduleMutation(
-				this.app,
-				"complete_block",
-				{
-					deckIds: this.session?.topicId ? [this.session.topicId] : undefined,
-				},
+		if (!this.registeredPointId || !this.session?.topicId) {
+			new Notice(
+				i18n.t("irServiceNotices.workbench.addParagraphToDeckFirst"),
+				3000,
 			);
+			return this.session;
+		}
+		const ok = await this.applyScheduleMenuAction("normal", {
+			recordUndo: true,
+			advanceAfter: true,
+			undoKind: "push_next",
+		});
+		if (!ok) {
+			return this.session;
 		}
 		return this.session;
 	}
@@ -516,7 +943,7 @@ export class ParagraphWorkbenchService {
 		}
 		await this.refreshSessionQueueProgress();
 		await this.resolvePointForCurrentSegment();
-		await this.syncPriorityFromRegisteredPoint();
+		await this.syncControlsFromRegisteredPoint();
 		return this.session;
 	}
 
@@ -557,7 +984,7 @@ export class ParagraphWorkbenchService {
 		this.applyDocumentTopicToSession(deck.id, deckName || deck.name);
 		await this.refreshSessionQueueProgress();
 		await this.resolvePointForCurrentSegment();
-		await this.syncPriorityFromRegisteredPoint();
+		await this.syncControlsFromRegisteredPoint();
 		new Notice(
 			i18n.t("irServiceNotices.workbench.documentTopicBound", {
 				deckName: deck.name,
@@ -642,7 +1069,7 @@ export class ParagraphWorkbenchService {
 		if (duplicate) {
 			await storage.addBlocksToDeck(deckId, [duplicate.id]);
 			this.applyTopicToSession(deckId, deck.name, duplicate.id);
-			await this.syncPriorityFromRegisteredPoint();
+			await this.syncControlsFromRegisteredPoint();
 			await this.refreshSessionQueueProgress();
 			new Notice(
 				i18n.t("irServiceNotices.workbench.paragraphAlreadyInDeck", {
@@ -689,11 +1116,11 @@ export class ParagraphWorkbenchService {
 		block.priorityUi = this.priorityUi;
 		block.priorityEff = this.priorityUi;
 
-		await storage.saveBlock(block);
+		await storage.saveBlock(block, { skipScheduleCacheInvalidate: true });
 		await this.attachBlockToDeck(storage, deckId, sourcePath, block.id);
 
 		this.applyTopicToSession(deckId, deck.name, block.id);
-		await this.syncPriorityFromRegisteredPoint();
+		await this.syncControlsFromRegisteredPoint();
 		await this.refreshSessionQueueProgress();
 		await recomputeAndBroadcastIRData(this.app, "import_materials", {
 			deckIds: [deckId],
@@ -801,164 +1228,358 @@ export class ParagraphWorkbenchService {
 		}
 	}
 
+	/**
+	 * Calendar-aligned postpone (2 days, with manual postpone count limit).
+	 * Prefer {@link applyScheduleMenuAction} from the schedule panel.
+	 */
 	async applyPostpone(
-		noticeSuccess: string,
-		noticeFailed: string,
+		_noticeSuccess: string,
+		_noticeFailed: string,
 	): Promise<boolean> {
-		if (!this.session || this.session.sourceType !== "epub") {
-			new Notice(noticeFailed);
-			return false;
-		}
-		const segment = getCurrentWorkbenchSegment(this.session);
-		const cfi =
-			readString(segment?.metadata?.cfiRange) ||
-			readString(segment?.sourceLink);
-		if (!cfi) {
-			new Notice(noticeFailed);
-			return false;
-		}
-		try {
-			const host = resolveEpubHost(this.app);
-			await host?.markEpubResumePointFromReader?.({
-				filePath: this.session.sourcePath,
-				cfi,
-				chapterHref: readString(segment?.metadata?.chapterHref),
-				chapterTitle: readString(segment?.chapterTitle),
-				deckId: this.session.topicId,
-			});
-			new Notice(noticeSuccess);
-			return true;
-		} catch (error) {
-			logger.warn("[ParagraphWorkbenchService] postpone failed:", error);
-			new Notice(noticeFailed);
-			return false;
-		}
+		return this.applyScheduleMenuAction("postpone");
 	}
 
-	async applyPriority(notice: string): Promise<void> {
+	/** Preview intensive / normal / slow / postpone — same formulas as materials list. */
+	async previewScheduleMenu(): Promise<ParagraphWorkbenchSchedulePreview | null> {
+		const blockV4 = await this.loadRegisteredBlockV4();
+		if (!blockV4) {
+			return null;
+		}
+		return previewParagraphScheduleMenu(this.app, blockV4);
+	}
+
+	async applyPriority(notice: string): Promise<boolean> {
 		if (!this.registeredPointId || !this.session?.topicId) {
 			new Notice(
 				i18n.t("irServiceNotices.workbench.addParagraphToDeckFirst"),
 				3000,
 			);
-			return;
+			return false;
 		}
 		try {
-			const storage = new IRStorageService(this.app);
-			await storage.initialize();
-			const blockRecord = await storage.getBlock(this.registeredPointId);
-			if (!blockRecord) {
-				new Notice(notice);
-				return;
+			const blockV4 = await this.loadRegisteredBlockV4();
+			if (!blockV4) {
+				new Notice(
+					i18n.t("irServiceNotices.workbench.addParagraphToDeckFirst"),
+					3000,
+				);
+				return false;
 			}
-			const adapter = new IRStorageAdapterV4(this.app, storage);
 			const scheduler = new IRV4SchedulerService(this.app);
 			await scheduler.initialize();
-			const blockV4 =
-				(await adapter.getBlockV4(this.registeredPointId)) ||
-				migrateToIRBlockV4(blockRecord);
-			await scheduler.updatePriorityWithPreviewV4(
+			const result = await scheduler.updatePriorityWithPreviewV4(
 				blockV4,
 				this.priorityUi,
 				"paragraph_workbench",
 				this.session.topicId,
 			);
+			const nextRepMs = Number(result.block.nextRepDate || blockV4.nextRepDate || 0);
+			const priorityDateKeys =
+				Number.isFinite(nextRepMs) && nextRepMs > 0
+					? [dateToLocalDateKey(new Date(nextRepMs))]
+					: undefined;
+			// Same write path as calendar; broadcast so the materials list
+			// re-reads priorityUi from the workspace snapshot.
 			broadcastPriorityChangeUpdate(this.app, {
 				deckIds: [this.session.topicId],
+				priorityDateKeys,
 			});
 			new Notice(notice);
+			return true;
 		} catch (error) {
 			logger.warn("[ParagraphWorkbenchService] applyPriority failed:", error);
-			new Notice(notice);
+			new Notice(i18n.t("irSidebar.notices.prioritySetFailed"), 3000);
+			return false;
 		}
 	}
 
-	async applyScheduleInterval(notice: string): Promise<void> {
+	/**
+	 * Apply calendar materials-list schedule action (强化 / 正常 / 放缓 / 推迟).
+	 * Uses the same L0 persist path as the sidebar scheduling menu.
+	 * Postpone (and explicit progress options) can record undo and advance.
+	 */
+	async applyScheduleMenuAction(
+		action: IRScheduleMenuAction,
+		options?: {
+			recordUndo?: boolean;
+			advanceAfter?: boolean;
+			undoKind?: ParagraphWorkbenchProgressUndoKind;
+		},
+	): Promise<boolean> {
 		if (!this.registeredPointId || !this.session?.topicId) {
-			new Notice(notice);
-			return;
-		}
-		try {
-			const storage = new IRStorageService(this.app);
-			await storage.initialize();
-			const blockRecord = await storage.getBlock(this.registeredPointId);
-			if (!blockRecord) {
-				new Notice(notice);
-				return;
-			}
-			const adapter = new IRStorageAdapterV4(this.app, storage);
-			const scheduler = new IRV4SchedulerService(this.app);
-			await scheduler.initialize();
-			const blockV4 =
-				(await adapter.getBlockV4(this.registeredPointId)) ||
-				migrateToIRBlockV4(blockRecord);
-			const nextDate = new Date();
-			nextDate.setHours(9, 0, 0, 0);
-			nextDate.setDate(nextDate.getDate() + this.scheduleIntervalDays);
-			await scheduler.manualRescheduleBlockWithPreviewV4(
-				blockV4,
-				{
-					nextRepDate: nextDate.getTime(),
-					intervalDays: this.scheduleIntervalDays,
-					scheduleStatus: "queued",
-				},
-				this.session.topicId,
+			new Notice(
+				i18n.t("irServiceNotices.workbench.addParagraphToDeckFirst"),
+				3000,
 			);
+			return false;
+		}
+		const isPostpone = action === "postpone";
+		// 调度面板（强化/正常/放缓/推迟）与推进同属「结束当前项」：默认记撤销并切下一段。
+		const recordUndo = options?.recordUndo !== false;
+		const advanceAfter = options?.advanceAfter !== false;
+		const undoKind: ParagraphWorkbenchProgressUndoKind =
+			options?.undoKind || (isPostpone ? "postpone" : "push_next");
+		try {
+			const before = await this.loadRegisteredBlockV4();
+			if (!before) {
+				new Notice(
+					i18n.t("irServiceNotices.workbench.addParagraphToDeckFirst"),
+					3000,
+				);
+				return false;
+			}
+			const anchor = recordUndo ? this.captureUndoAnchor(before.id) : null;
+			if (isPostpone && !canPostponeBlock(before)) {
+				new Notice(
+					i18n.t("irSidebar.scheduling.postponeLimitReached", {
+						max: POSTPONE_MAX_COUNT,
+					}),
+				);
+				return false;
+			}
+
+			const previewInput = buildScheduleModePreviewInput(
+				this.app,
+				before,
+				1,
+				Date.now(),
+			);
+			const after = computeScheduleMenuActionBlock(
+				before,
+				action,
+				previewInput,
+			);
+			await persistScheduleMenuActionL0(this.app, before, after);
+			await recordScheduleMenuActionInteraction(this.app, after.id);
+
+			this.registeredNextRepDate = Number(after.nextRepDate || 0) || 0;
+			this.registeredPostponeCount = getManualPostponeCount(after);
+
+			const previousKey =
+				Number(before.nextRepDate || 0) > 0
+					? dateToLocalDateKey(new Date(before.nextRepDate))
+					: undefined;
+			const nextKey =
+				Number(after.nextRepDate || 0) > 0
+					? dateToLocalDateKey(new Date(after.nextRepDate))
+					: undefined;
+			const completionDateKey = getLocalTodayDateKey();
 			await refreshIRAfterWorkbenchScheduleMutation(
 				this.app,
-				"manual_reschedule",
+				isPostpone ? "postpone_block" : "schedule_menu",
 				{
 					deckIds: [this.session.topicId],
-					extraPriorityDateKeys: [dateToLocalDateKey(nextDate)],
+					extraPriorityDateKeys: [previousKey, nextKey].filter(
+						(key): key is string => Boolean(key),
+					),
+					// Same as calendar materials menu: schedule action = done for today.
+					markCompletedItemId: after.id,
+					completionDateKey,
 				},
 			);
-			new Notice(notice);
+
+			if (recordUndo && anchor) {
+				this.pushProgressUndo({
+					kind: undoKind,
+					beforeBlock: cloneIRBlockV4(before),
+					afterBlock: cloneIRBlockV4(after),
+					anchor,
+					completionDateKey,
+				});
+			}
+
+			if (isPostpone) {
+				new Notice(
+					i18n.t("irSidebar.scheduling.postponed", {
+						date: new Date(after.nextRepDate).toLocaleDateString(),
+					}),
+				);
+			} else if (options?.undoKind !== "push_next") {
+				// 推进下一段自带切段反馈；调度面板选项仍提示已应用的模式。
+				new Notice(
+					i18n.t("irSidebar.scheduling.modeApplied", {
+						mode: i18n.t(`irSidebar.scheduling.${action}`),
+						days: Math.max(1, Math.round(after.intervalDays || 1)),
+					}),
+				);
+			}
+
+			if (advanceAfter) {
+				await this.navigateSequential(1);
+			}
+			return true;
 		} catch (error) {
 			logger.warn(
-				"[ParagraphWorkbenchService] applyScheduleInterval failed:",
+				"[ParagraphWorkbenchService] applyScheduleMenuAction failed:",
 				error,
 			);
-			new Notice(notice);
+			new Notice(i18n.t("irParagraphWorkbench.scheduleFailed"), 3000);
+			return false;
 		}
 	}
 
-	async archive(notice: string): Promise<void> {
+	async archive(noticeSuccess: string, noticeFailed: string): Promise<boolean> {
 		if (!this.registeredPointId) {
-			new Notice(notice);
-			return;
+			new Notice(
+				i18n.t("irServiceNotices.workbench.addParagraphToDeckFirst"),
+				3000,
+			);
+			return false;
 		}
 		try {
-			const storage = new IRStorageService(this.app);
-			await storage.initialize();
-			const blockRecord = await storage.getBlock(this.registeredPointId);
-			if (!blockRecord) {
-				new Notice(notice);
-				return;
+			const blockV4 = await this.loadRegisteredBlockV4();
+			if (!blockV4) {
+				new Notice(noticeFailed);
+				return false;
 			}
-			const adapter = new IRStorageAdapterV4(this.app, storage);
+			const anchor = this.captureUndoAnchor(blockV4.id);
 			const scheduler = new IRV4SchedulerService(this.app);
 			await scheduler.initialize();
-			const blockV4 =
-				(await adapter.getBlockV4(this.registeredPointId)) ||
-				migrateToIRBlockV4(blockRecord);
-			await scheduler.archiveBlockWithPreviewV4(
+			const archived = await scheduler.archiveBlockWithPreviewV4(
 				blockV4,
 				this.session?.topicId || "",
 			);
+			const completionDateKey = getLocalTodayDateKey();
 			if (this.session?.topicId) {
 				await refreshIRAfterWorkbenchScheduleMutation(
 					this.app,
 					"archive_block",
 					{
 						deckIds: [this.session.topicId],
+						// Match calendar archive: show as completed in today's materials list.
+						markCompletedItemId: blockV4.id,
+						completionDateKey,
 					},
 				);
 			}
-			new Notice(notice);
+			this.pushProgressUndo({
+				kind: "archive",
+				beforeBlock: cloneIRBlockV4(blockV4),
+				afterBlock: cloneIRBlockV4(archived.block),
+				anchor,
+				completionDateKey,
+			});
+			this.clearRegisteredPointBinding();
+			await this.refreshSessionQueueProgress();
+			new Notice(noticeSuccess);
+			await this.navigateSequential(1);
+			return true;
 		} catch (error) {
 			logger.warn("[ParagraphWorkbenchService] archive failed:", error);
-			new Notice(notice);
+			new Notice(noticeFailed);
+			return false;
 		}
+	}
+
+	/**
+	 * Undo the last 推进 / 推迟 / 归档: restore schedule snapshot and jump back.
+	 */
+	async undoLastProgressAction(): Promise<boolean> {
+		const popped = popProgressUndoEntry(this.progressUndoStack);
+		this.progressUndoStack = popped.stack;
+		const entry = popped.entry;
+		if (!entry) {
+			new Notice(i18n.t("irParagraphWorkbench.undoEmpty"), 2500);
+			return false;
+		}
+		try {
+			const storage = new IRStorageService(this.app);
+			await storage.initialize();
+			const adapter = new IRStorageAdapterV4(this.app, storage);
+			await adapter.initialize();
+			const current =
+				(await adapter.getBlockV4(entry.beforeBlock.id)) || entry.afterBlock;
+			await persistBlockScheduleState(
+				this.app,
+				current,
+				entry.beforeBlock,
+				{ skipInvalidate: true },
+			);
+			if (entry.completionDateKey) {
+				await storage.removeCalendarCompletion(
+					entry.beforeBlock.id,
+					entry.completionDateKey,
+				);
+			}
+			const previousKey =
+				Number(entry.afterBlock.nextRepDate || 0) > 0
+					? dateToLocalDateKey(new Date(entry.afterBlock.nextRepDate))
+					: undefined;
+			const nextKey =
+				Number(entry.beforeBlock.nextRepDate || 0) > 0
+					? dateToLocalDateKey(new Date(entry.beforeBlock.nextRepDate))
+					: undefined;
+			await refreshIRAfterWorkbenchScheduleMutation(
+				this.app,
+				"schedule_menu",
+				{
+					deckIds: entry.anchor.topicId
+						? [entry.anchor.topicId]
+						: undefined,
+					extraPriorityDateKeys: [previousKey, nextKey].filter(
+						(key): key is string => Boolean(key),
+					),
+				},
+			);
+			const restored = await this.jumpToUndoAnchor(entry.anchor);
+			if (!restored) {
+				new Notice(i18n.t("irParagraphWorkbench.undoFailed"), 3000);
+				return false;
+			}
+			new Notice(i18n.t("irParagraphWorkbench.undoDone"), 2500);
+			return true;
+		} catch (error) {
+			logger.warn("[ParagraphWorkbenchService] undoLastProgressAction failed:", error);
+			new Notice(i18n.t("irParagraphWorkbench.undoFailed"), 3000);
+			return false;
+		}
+	}
+
+	private captureUndoAnchor(pointId: string): ParagraphWorkbenchUndoAnchor {
+		if (!this.session) {
+			throw new Error("workbench-session-missing");
+		}
+		return {
+			sourceType: this.session.sourceType,
+			sourcePath: this.session.sourcePath,
+			segmentIndex: this.session.currentIndex,
+			topicId: this.session.topicId,
+			pointId,
+		};
+	}
+
+	private pushProgressUndo(entry: ParagraphWorkbenchProgressUndoEntry): void {
+		this.progressUndoStack = pushProgressUndoEntry(
+			this.progressUndoStack,
+			entry,
+		);
+	}
+
+	private async jumpToUndoAnchor(
+		anchor: ParagraphWorkbenchUndoAnchor,
+	): Promise<ParagraphWorkbenchSession | null> {
+		const next = await createParagraphWorkbenchSession(this.app, {
+			sourceType: anchor.sourceType,
+			sourcePath: anchor.sourcePath,
+			segmentIndex: anchor.segmentIndex,
+			topicId: anchor.topicId,
+			pointId: anchor.pointId,
+		});
+		if (!next) {
+			return null;
+		}
+		this.session = {
+			...next,
+			pointId: anchor.pointId,
+			topicId: anchor.topicId || next.topicId,
+		};
+		this.registeredPointId = anchor.pointId;
+		if (anchor.topicId) {
+			this.documentTopicId = anchor.topicId;
+		}
+		await this.syncControlsFromRegisteredPoint();
+		await this.refreshSessionQueueProgress();
+		return this.session;
 	}
 
 	private async addCanvasSegmentToTopic(
@@ -1012,26 +1633,9 @@ export class ParagraphWorkbenchService {
 		block.priority = this.mapPriorityUiToLegacyPriority(this.priorityUi);
 		block.priorityUi = this.priorityUi;
 		block.priorityEff = this.priorityUi;
-		await storage.saveBlock(block);
+		// notes 含 ?node=；saveBlock → syncLegacyBlock 一次写出 canvas-node locator。
+		await storage.saveBlock(block, { skipScheduleCacheInvalidate: true });
 		await this.attachBlockToDeck(storage, deckId, sourcePath, block.id);
-
-		const pointStorage = new IRPointStorageService(this.app);
-		await pointStorage.syncLegacyPoint({
-			id: block.id,
-			topicId: deckId,
-			topicName: deckName,
-			title,
-			status: "new",
-			sourceType: "legacy-block",
-			sourcePath,
-			locatorType: "canvas-node",
-			locator: {
-				canvasPath: sourcePath,
-				nodeId,
-				sourcePath,
-			},
-			metadata: { canvasNodeId: nodeId },
-		});
 
 		this.applyTopicToSession(deckId, deckName, block.id);
 		await this.refreshSessionQueueProgress();
@@ -1170,110 +1774,110 @@ export class ParagraphWorkbenchService {
 	}
 
 	private async resolvePointForCurrentSegment(): Promise<void> {
-		if (!this.session?.topicId) {
+		if (!this.session) {
 			return;
 		}
 		const segment = getCurrentWorkbenchSegment(this.session);
 		if (!segment) {
+			this.clearRegisteredPointBinding();
 			return;
 		}
 		const sourcePath = resolveParagraphWorkbenchSourcePath(
 			this.session.sourcePath,
 		);
+		if (!sourcePath || isDetachedEditorTempFilePath(sourcePath)) {
+			this.clearRegisteredPointBinding();
+			return;
+		}
+
 		const storage = new IRStorageService(this.app);
 		await storage.initialize();
-		const blocks = await storage.getBlocksByFile(sourcePath);
-		const obsidianBlockId = extractObsidianBlockIdFromSegment(segment);
-		const matched = findDuplicateBlockForSegment(
-			blocks,
+		const decks = Object.values(await storage.getAllDecks());
+		// Modern AddReadingTarget points are chunks (resumeLink `#^IR-…`);
+		// legacy markdown-block entries still live in the blocks projection.
+		const chunks = await storage.getChunksByFilePath(sourcePath);
+		const bindingFromChunks = resolvePointBindingFromChunks(
+			chunks,
+			sourcePath,
 			segment,
-			obsidianBlockId,
+			decks,
 		);
-		if (!matched) {
+		const blocks = await storage.getBlocksByFile(sourcePath);
+		const binding =
+			bindingFromChunks ||
+			resolvePointBindingForSegment(blocks, segment, decks);
+		if (!binding) {
+			this.clearRegisteredPointBinding();
 			return;
 		}
-		const matchedBlock = blocks.find((block) => block.id === matched.id);
-		const deck = await storage.getDeckById(this.session.topicId);
-		const inDeck =
-			deck?.blockIds?.includes(matched.id) ||
-			matchedBlock?.deckPath === this.session.topicId;
-		if (!inDeck) {
+
+		if (binding.deckId) {
+			this.applyTopicToSession(
+				binding.deckId,
+				binding.deckName || binding.deckId,
+				binding.pointId,
+			);
 			return;
 		}
-		this.registeredPointId = matched.id;
+
+		// Point exists but deck unresolved — still bind id; keep document topic chrome.
+		this.registeredPointId = binding.pointId;
 		this.session = {
 			...this.session,
-			pointId: matched.id,
+			pointId: binding.pointId,
 		};
-		await this.syncPriorityFromRegisteredPoint();
 	}
 
-	private async syncPriorityFromRegisteredPoint(): Promise<void> {
-		if (!this.registeredPointId) {
+	private clearRegisteredPointBinding(): void {
+		this.registeredPointId = null;
+		this.registeredNextRepDate = 0;
+		this.registeredPostponeCount = 0;
+		if (!this.session) {
 			return;
+		}
+		this.session = {
+			...this.session,
+			pointId: undefined,
+			topicId: this.documentTopicId || undefined,
+			topicName: this.documentTopicName || undefined,
+		};
+	}
+
+	private async loadRegisteredBlockV4(): Promise<IRBlockV4 | null> {
+		if (!this.registeredPointId) {
+			return null;
 		}
 		const storage = new IRStorageService(this.app);
 		await storage.initialize();
-		const block = await storage.getBlock(this.registeredPointId);
-		if (!block) {
-			return;
-		}
-		if (typeof block.priorityUi === "number") {
-			this.priorityUi = clampParagraphPriorityUi(block.priorityUi);
-			return;
-		}
-		if (typeof block.priorityEff === "number") {
-			this.priorityUi = clampParagraphPriorityUi(block.priorityEff);
-		}
+		const adapter = new IRStorageAdapterV4(this.app, storage);
+		await adapter.initialize();
+		return adapter.getBlockV4(this.registeredPointId);
 	}
 
-	private async recordCurrentSegmentProgress(): Promise<void> {
-		if (!this.session?.topicId || !this.registeredPointId) {
+	private async syncControlsFromRegisteredPoint(): Promise<void> {
+		const blockV4 = await this.loadRegisteredBlockV4();
+		if (!blockV4) {
+			this.registeredNextRepDate = 0;
+			this.registeredPostponeCount = 0;
 			return;
 		}
-		const segment = getCurrentWorkbenchSegment(this.session);
-		const readingTimeSeconds = estimateSegmentReadingSeconds(
-			segment?.text || "",
-		);
-		try {
-			const storage = new IRStorageService(this.app);
-			await storage.initialize();
-			const block = await storage.getBlock(this.registeredPointId);
-			if (!block) {
-				return;
-			}
-
-			const scheduler = new IRV4SchedulerService(this.app);
-			await scheduler.initialize();
-			await scheduler.completeBlockFromV3(
-				block,
-				{
-					rating: 3,
-					readingTimeSeconds,
-					priorityUi: block.priorityUi ?? this.priorityUi,
-					createdCardCount: 0,
-					createdExtractCount: 0,
-					createdNoteCount: 0,
-				},
-				this.session.topicId,
-			);
-			await this.refreshSessionQueueProgress();
-		} catch (error) {
-			logger.warn(
-				"[ParagraphWorkbenchService] complete on push failed, fallback interaction:",
-				error,
-			);
-			await recordLegacyBlockInteraction(
-				this.app,
-				this.registeredPointId,
-				readingTimeSeconds,
-			);
-			await this.refreshSessionQueueProgress();
+		if (typeof blockV4.priorityUi === "number") {
+			this.priorityUi = clampParagraphPriorityUi(blockV4.priorityUi);
+		} else if (typeof blockV4.priorityEff === "number") {
+			this.priorityUi = clampParagraphPriorityUi(blockV4.priorityEff);
 		}
+		this.registeredNextRepDate = Number(blockV4.nextRepDate || 0) || 0;
+		this.registeredPostponeCount = getManualPostponeCount(blockV4);
 	}
 
 	private applyDocumentTopicToSession(deckId: string, deckName: string): void {
+		this.documentTopicId = deckId;
+		this.documentTopicName = deckName;
 		if (!this.session) {
+			return;
+		}
+		// Point-bound chrome keeps the reading-point deck; document affiliation is stored separately.
+		if (this.registeredPointId) {
 			return;
 		}
 		this.session = {
@@ -1423,6 +2027,7 @@ export class ParagraphWorkbenchService {
 		cards.push(excerptMarker);
 		block.extractedCards = cards;
 		block.updatedAt = new Date().toISOString();
-		await storage.saveBlock(block);
+		await storage.saveBlock(block, { skipScheduleCacheInvalidate: true });
+		storage.invalidateScheduleRuntimeCaches({ scope: "content" });
 	}
 }

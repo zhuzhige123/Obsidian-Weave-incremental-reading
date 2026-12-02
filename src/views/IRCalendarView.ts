@@ -88,6 +88,19 @@ export class IRCalendarView extends ItemView {
 		};
 	}
 
+	/**
+	 * Update topic focus without remounting the sidebar (used by the header topic menu).
+	 * Clears the .irdeck source path so continue-reading hints do not stick to the old file.
+	 */
+	applyFocusDeckFilter(options: {
+		focusDeckId?: string;
+		focusDeckName?: string;
+	}): void {
+		this.focusDeckId = String(options.focusDeckId || "").trim();
+		this.focusDeckName = String(options.focusDeckName || "").trim();
+		this.sourceFilePath = "";
+	}
+
 	async setState(
 		state: IRCalendarViewState,
 		result: ViewStateResult,
@@ -200,6 +213,8 @@ export class IRCalendarView extends ItemView {
 	}
 
 	private async refreshPremiumPresentation(): Promise<void> {
+		await this.teardownCalendarMount();
+
 		const { contentEl } = this;
 		contentEl.empty();
 		contentEl.addClass("weave-ir-calendar-view");
@@ -258,11 +273,7 @@ export class IRCalendarView extends ItemView {
 				}
 			}
 
-			if (this.component) {
-				const { unmount } = await import("svelte");
-				void unmount(this.component);
-				this.component = null;
-			}
+			await this.teardownCalendarMount();
 
 			if (!this.isCurrentLoad(loadGeneration)) {
 				return;
@@ -282,6 +293,8 @@ export class IRCalendarView extends ItemView {
 				target: this.contentEl,
 				props: {
 					plugin: this.plugin,
+					// Sibling of .view-content — required for Obsidian nav-header phone CSS.
+					leafContentEl: this.containerEl,
 					initialDeckId: this.focusDeckId,
 					initialDeckName: this.focusDeckName,
 					sourceFilePath: this.sourceFilePath,
@@ -294,6 +307,7 @@ export class IRCalendarView extends ItemView {
 				return;
 			}
 			logger.error("[IRCalendarView] Failed to mount calendar:", error);
+			await this.teardownCalendarMount();
 			this.contentEl.empty();
 			this.contentEl.createDiv({
 				cls: "error",
@@ -304,6 +318,27 @@ export class IRCalendarView extends ItemView {
 
 	private isCurrentLoad(loadGeneration: number): boolean {
 		return this.isOpen && this.loadGeneration === loadGeneration;
+	}
+
+	/** Unmount sidebar and drop portaled `.nav-header` on `.workspace-leaf-content`. */
+	private async teardownCalendarMount(): Promise<void> {
+		if (this.component) {
+			const { unmount } = await import("svelte");
+			void unmount(this.component);
+			this.component = null;
+		}
+		this.clearCalendarNavHeader();
+	}
+
+	/** Drop portaled file-explorer-style nav-header left on .workspace-leaf-content. */
+	private clearCalendarNavHeader(): void {
+		for (const el of Array.from(
+			this.containerEl.querySelectorAll(
+				":scope > .nav-header.calendar-top-tools",
+			),
+		)) {
+			el.remove();
+		}
 	}
 
 	/**
@@ -372,10 +407,6 @@ export class IRCalendarView extends ItemView {
 			this.layoutChangeRef = null;
 		}
 
-		if (this.component) {
-			const { unmount } = await import("svelte");
-			void unmount(this.component);
-			this.component = null;
-		}
+		await this.teardownCalendarMount();
 	}
 }

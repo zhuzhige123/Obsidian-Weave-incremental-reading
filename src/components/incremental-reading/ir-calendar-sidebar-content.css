@@ -41,16 +41,36 @@
   color: color-mix(in srgb, var(--color-orange) 82%, var(--text-normal));
 }
 
+/*
+ * Scrollport contract (root cause of the stubborn mobile “can't flick-scroll” bug):
+ * Parent `.ir-calendar-sidebar` is `height:100%; overflow:hidden; flex column`.
+ * Without `min-height:0`, a `flex:1` child defaults to `min-height:auto` and grows
+ * with content — never forms an overflow scrollport; parent just clips. Clicks /
+ * long-press still work on the visible rows. That matches the regression symptom.
+ */
 .ir-calendar-sidebar .reading-list {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-x: hidden;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 0;
   /* 与 EPUB 目录修复策略一致：列表层不再单独刷底色，直接继承宿主表面，避免出现分层色差。 */
   background: transparent;
   padding: 0;
-  min-width: 0;
+}
+
+/*
+ * Phone: Obsidian pins leaf `.nav-buttons-container` to the drawer bottom (out of
+ * flow). Reserve list space with official size/safe-area tokens so the last rows
+ * are not covered. Themes using `position:static` leave a little unused pad — OK.
+ */
+body.is-phone .workspace-drawer .workspace-leaf-content[data-type^="weave-ir-calendar-view"] .ir-calendar-sidebar .reading-list {
+  padding-bottom: calc(var(--size-4-12) + var(--safe-area-inset-bottom, 0px));
 }
 
 .ir-calendar-sidebar .history-mode-banner {

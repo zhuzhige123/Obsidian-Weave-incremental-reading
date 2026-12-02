@@ -15,6 +15,7 @@ import {
 	remapEmbeddedVaultPathInText,
 	remapVaultPath,
 } from "../../utils/ir-vault-path-remap";
+import { formatLocalDateKey } from "../../utils/ir-local-date-key";
 import { logger } from "../../utils/logger";
 import { resolveAssociatedNotePaths } from "./IRAssociatedNoteSignals";
 import {
@@ -36,6 +37,9 @@ export interface IRPdfBookmarkTask {
 	link: string;
 	annotationId?: string;
 	status: IRBlockStatus;
+	/** Completion reason when status is done/removed (point schedule mirror). */
+	doneReason?: "archived" | "removed" | "completed";
+	doneAt?: number;
 	priorityUi: number;
 	priorityEff: number;
 	intervalDays: number;
@@ -198,6 +202,8 @@ export class IRPdfBookmarkTaskService {
 			title: task.title,
 			tags: task.tags,
 			status: task.status,
+			doneReason: task.doneReason ?? null,
+			doneAt: typeof task.doneAt === "number" ? task.doneAt : null,
 			priorityUi: task.priorityUi,
 			priorityEff: task.priorityEff,
 			intervalDays: task.intervalDays,
@@ -430,6 +436,8 @@ export class IRPdfBookmarkTaskService {
 		await this.persistTask({
 			...existing,
 			status: block.status,
+			doneReason: block.doneReason,
+			doneAt: block.doneAt,
 			priorityUi: block.priorityUi,
 			priorityEff: block.priorityEff,
 			intervalDays: block.intervalDays,
@@ -467,7 +475,7 @@ export class IRPdfBookmarkTaskService {
 		stats.lastInteraction = Date.now();
 		stats.lastShownAt = Date.now();
 
-		const todayStr = new Date().toISOString().slice(0, 10);
+		const todayStr = formatLocalDateKey();
 		if (stats.todayShownDate === todayStr) {
 			stats.todayShownCount = (stats.todayShownCount || 0) + 1;
 		} else {
@@ -563,6 +571,8 @@ export class IRPdfBookmarkTaskService {
 			blockId: task.id,
 			contentHash: "",
 			status: task.status,
+			doneReason: task.doneReason,
+			doneAt: task.doneAt,
 			priorityUi: task.priorityUi,
 			priorityEff: task.priorityEff,
 			intervalDays: task.intervalDays,

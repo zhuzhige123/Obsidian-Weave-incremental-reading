@@ -290,6 +290,10 @@ export interface IRLegacyPointInput {
 	materialTitle?: string;
 	tags?: string[];
 	status: string;
+	/** Completion / removal reason when status is done or removed. */
+	doneReason?: string | null;
+	/** Completion / removal timestamp (ms); mapped to schedule.lastReviewedAt. */
+	doneAt?: number | null;
 	priorityUi?: number;
 	priorityEff?: number;
 	intervalDays?: number;

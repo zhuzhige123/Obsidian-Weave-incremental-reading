@@ -7,6 +7,7 @@ import type {
 	IRChunkFileData,
 	IRChunkFileYAML,
 } from "../../types/ir-types";
+import { formatLocalDateKey } from "../../utils/ir-local-date-key";
 import { logger } from "../../utils/logger";
 import { IRChunkFileService } from "./IRChunkFileService";
 import { isFolderSubscriptionChunkPendingAdmission } from "./IRFolderSubscriptionAdmissionService";
@@ -62,10 +63,12 @@ type ChunkScheduleUpdates = Partial<
 		| "intervalDays"
 		| "nextRepDate"
 		| "scheduleStatus"
-		| "doneReason"
-		| "doneAt"
 	>
 > & {
+	/** 设为 null 表示清除完成原因。 */
+	doneReason?: IRChunkFileData["doneReason"] | null;
+	/** 设为 null 表示清除完成时间。 */
+	doneAt?: number | null;
 	/** 设为 null 表示清除用户手动固定日期。 */
 	manualSchedulePinnedDateKey?: string | null;
 	/** 设为 0 / null 表示清零手动推迟次数。 */
@@ -141,8 +144,7 @@ export class IRChunkScheduleAdapter {
 	): Promise<void> {
 		const chunk = await this.storage.getChunkData(chunkId);
 		if (!chunk) {
-			logger.warn(`[IRChunkScheduleAdapter] 块不存在: ${chunkId}`);
-			return;
+			throw new Error(`[IRChunkScheduleAdapter] 块不存在: ${chunkId}`);
 		}
 
 		this.applyChunkUpdates(chunk, updates);
@@ -152,42 +154,6 @@ export class IRChunkScheduleAdapter {
 		await this.syncChunkYamlFields(chunk, updates);
 
 		logger.debug(`[IRChunkScheduleAdapter] 更新块调度: ${chunkId}`);
-	}
-
-	/** 批量更新多个块的调度字段。 */
-	async batchUpdateChunkSchedules(
-		updates: Array<{
-			chunkId: string;
-			data: ChunkScheduleUpdates;
-		}>,
-	): Promise<number> {
-		if (updates.length === 0) return 0;
-
-		const allChunks = await this.storage.getAllChunkData();
-		const updatedChunks: IRChunkFileData[] = [];
-
-		for (const { chunkId, data } of updates) {
-			const chunk = allChunks[chunkId];
-			if (!chunk) continue;
-
-			this.applyChunkUpdates(chunk, data);
-			updatedChunks.push(chunk);
-		}
-
-		if (updatedChunks.length > 0) {
-			await this.storage.saveChunkDataBatch(updatedChunks);
-		}
-
-		for (const { chunkId, data } of updates) {
-			const chunk = allChunks[chunkId];
-			if (!chunk) continue;
-			await this.syncChunkYamlFields(chunk, data);
-		}
-
-		logger.debug(
-			`[IRChunkScheduleAdapter] 批量更新 ${updatedChunks.length} 个块调度`,
-		);
-		return updatedChunks.length;
 	}
 
 	/** 将块标记为完成。 */
@@ -238,7 +204,7 @@ export class IRChunkScheduleAdapter {
 		chunk.stats.lastShownAt = Date.now();
 		chunk.updatedAt = Date.now();
 
-		const todayStr = new Date().toISOString().slice(0, 10);
+		const todayStr = formatLocalDateKey();
 		if (chunk.stats.todayShownDate === todayStr) {
 			chunk.stats.todayShownCount = (chunk.stats.todayShownCount || 0) + 1;
 		} else {
@@ -330,8 +296,20 @@ export class IRChunkScheduleAdapter {
 			chunk.nextRepDate = updates.nextRepDate;
 		if (updates.scheduleStatus !== undefined)
 			chunk.scheduleStatus = updates.scheduleStatus;
-		if (updates.doneReason !== undefined) chunk.doneReason = updates.doneReason;
-		if (updates.doneAt !== undefined) chunk.doneAt = updates.doneAt;
+		if (updates.doneReason !== undefined) {
+			if (updates.doneReason == null) {
+				delete chunk.doneReason;
+			} else {
+				chunk.doneReason = updates.doneReason;
+			}
+		}
+		if (updates.doneAt !== undefined) {
+			if (updates.doneAt == null) {
+				delete chunk.doneAt;
+			} else {
+				chunk.doneAt = updates.doneAt;
+			}
+		}
 		if (updates.manualSchedulePinnedDateKey !== undefined) {
 			chunk.meta = { ...(chunk.meta || {}) };
 			const pinnedDateKey = String(

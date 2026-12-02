@@ -4,7 +4,6 @@
   import type { IncrementalReadingSettingsHost } from '../types/incremental-reading-settings-host';
   import IRTagGroupManager from './IRTagGroupManager.svelte';
   import ObsidianSettingToggle from '../components/ObsidianSettingToggle.svelte';
-  import ObsidianSettingSlider from '../components/ObsidianSettingSlider.svelte';
   import ObsidianSettingDropdown from '../components/ObsidianSettingDropdown.svelte';
   import ObsidianSettingText from '../components/ObsidianSettingText.svelte';
   import {
@@ -13,19 +12,12 @@
     LEGACY_MARKDOWN_TAGS_YAML_KEY,
   } from '../../../services/incremental-reading/ir-tag-source-policy';
 
-  type DropdownOption = { id: string; label: string; desc: string };
-
   interface Props {
     plugin: IncrementalReadingSettingsHost;
     settings: { incrementalReading?: IncrementalReadingSettings };
-    agingOptions: DropdownOption[];
-    postponeOptions: DropdownOption[];
     handleTagGroupPriorChange: (enabled: boolean) => void;
     handleTagGroupFollowModeChange: (value: string) => void;
     handleMarkdownTagsYamlKeyChange: (value: string) => void;
-    handleAgingStrengthChange: (value: string) => void;
-    handlePostponeStrategyChange: (value: string) => void;
-    handlePriorityHalfLifeChange: (value: number) => void;
     tagGroupTitle?: string;
     tagGroupPriorLabel?: string;
     tagGroupFollowLabel?: string;
@@ -35,14 +27,9 @@
   let {
     plugin,
     settings,
-    agingOptions,
-    postponeOptions,
     handleTagGroupPriorChange,
     handleTagGroupFollowModeChange,
     handleMarkdownTagsYamlKeyChange,
-    handleAgingStrengthChange,
-    handlePostponeStrategyChange,
-    handlePriorityHalfLifeChange,
     tagGroupTitle,
     tagGroupPriorLabel,
     tagGroupFollowLabel,
@@ -59,12 +46,6 @@
     { id: 'ask', label: t('irSettings.followAsk') },
     { id: 'auto', label: t('irSettings.followAuto') },
   ]);
-  const agingDropdownOptions = $derived(
-    agingOptions.map((opt) => ({ id: opt.id, label: opt.label })),
-  );
-  const postponeDropdownOptions = $derived(
-    postponeOptions.map((opt) => ({ id: opt.id, label: opt.label })),
-  );
 </script>
 
 <div class="settings-group">
@@ -119,33 +100,6 @@
         </button>
       </div>
     </div>
-
-    <ObsidianSettingDropdown
-      name={t('irSettings.agingStrengthLabel')}
-      desc={t('irSettings.agingStrengthDesc')}
-      options={agingDropdownOptions}
-      value={settings.incrementalReading?.agingStrength ?? 'low'}
-      onChange={handleAgingStrengthChange}
-    />
-
-    <ObsidianSettingDropdown
-      name={t('irSettings.postponeLabel')}
-      desc={t('irSettings.postponeDesc')}
-      options={postponeDropdownOptions}
-      value={settings.incrementalReading?.autoPostponeStrategy ?? 'gentle'}
-      onChange={handlePostponeStrategyChange}
-    />
-
-    <ObsidianSettingSlider
-      name={t('irSettings.priorityHalfLifeLabel')}
-      desc={t('irSettings.priorityHalfLifeDesc')}
-      min={3}
-      max={30}
-      step={1}
-      value={settings.incrementalReading?.priorityHalfLifeDays ?? 7}
-      onChange={handlePriorityHalfLifeChange}
-      formatValue={(value) => `${value}${t('irSettings.unitDays')}`}
-    />
   </div>
 </div>
 

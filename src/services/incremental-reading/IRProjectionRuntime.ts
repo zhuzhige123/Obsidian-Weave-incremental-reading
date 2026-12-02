@@ -1,5 +1,6 @@
 import type { App } from "obsidian";
 import { logger } from "../../utils/logger";
+import { getSharedIRCalendarBackgroundLoadCoordinator } from "./IRCalendarBackgroundLoadCoordinator";
 import {
 	type IRCalendarDaySummary,
 	getSharedIRCalendarDayIndexService,
@@ -7,6 +8,11 @@ import {
 import { getSharedIRCalendarQueryService } from "./IRCalendarQueryService";
 import type { ScheduleItem } from "./IRCalendarScheduleItem";
 import { getChunkTopicIds, getTaskTopicId } from "../../utils/ir-topic-compat";
+import {
+	getIRColdStartMetrics,
+	recordBackgroundRebuild,
+	recordShellReady,
+} from "./IRColdStartMetrics";
 import { mergeDueIndexIntoPriorityProjection, areDayMaterialIdsAlignedWithDue } from "./IRDueDateDayHydrateService";
 import {
 	getSharedIRDueDateIndexService,
@@ -77,6 +83,7 @@ export class IRProjectionRuntime {
 	private lastReconcileSessionKey: string | null = null;
 	private readonly listeners = new Set<IRProjectionPatchListener>();
 	private coldStartPreloadPromise: Promise<void> | null = null;
+	private coldStartVerifyPromise: Promise<void> | null = null;
 	/** dateKey → 过期时间戳；未过期时后台 reconcile / L2 hydrate 不得冲掉该日队列。 */
 	private readonly l1DayQueueFreshUntilByDate = new Map<string, number>();
 
@@ -160,8 +167,8 @@ export class IRProjectionRuntime {
 	}
 
 	/**
-	 * 插件 onload / 月历打开前：并行预读 schedule-index、day-index、due-index、point-files revision。
-	 * 不触发全库 point 扫描；due 缺失时仅用已 warm 的 schedule 源内存补齐。
+	 * 插件 onload / 月历打开前：只读盘进内存（schedule/day/due），不扫库、不强制落盘。
+	 * revision 校验与 due 落盘由 {@link verifyColdStartCaches} 后台完成。
 	 */
 	preloadColdStartCaches(): Promise<void> {
 		if (this.coldStartPreloadPromise) {
@@ -176,18 +183,21 @@ export class IRProjectionRuntime {
 				const dueIndex = getSharedIRDueDateIndexService(this.app);
 				await pointStorage.initialize();
 				const [scheduleWarmed, dayIndexWarmed, dueWarmed] = await Promise.all([
-					scheduleIndex.warmDiskCache(),
+					scheduleIndex.warmDiskCacheForShell(),
 					getSharedIRCalendarDayIndexService(this.app).warmDiskCache(),
 					dueIndex.warmDiskCache(),
-					pointStorage.getPointFilesIndexRevision(),
-				]).then(([scheduleOk, dayOk, dueOk]) => [scheduleOk, dayOk, dueOk]);
+				]);
 
-				// schedule 已 warm：始终用 peek 源重建 due（O(index)，禁止 getScheduleSources）。
-				// 避免「非空但过期」的 due 磁盘导致今日逾期滚入/ skip 对账漂移。
+				// 壳路径：用瘦 schedule 在内存纠正 due（禁止 getScheduleSources / 禁止同步写盘）。
 				if (scheduleWarmed) {
-					const warmSources = await scheduleIndex.peekWarmScheduleSources();
-					if (warmSources) {
-						await dueIndex.rebuildFromWarmScheduleSources(warmSources);
+					const leanEntries = await scheduleIndex.peekWarmLeanEntries();
+					if (leanEntries) {
+						dueIndex.applyWarmLeanEntriesToMemory(leanEntries);
+					} else {
+						const warmSources = await scheduleIndex.peekWarmScheduleSources();
+						if (warmSources) {
+							dueIndex.applyWarmScheduleSourcesToMemory(warmSources);
+						}
 					}
 				}
 
@@ -207,12 +217,106 @@ export class IRProjectionRuntime {
 	}
 
 	/**
+	 * 后台校验冷启动缓存：专题索引刷新、schedule freshness、due 落盘。
+	 * 不挡首屏；由 IRRefreshScheduler bootstrap 错峰调用。
+	 */
+	verifyColdStartCaches(): Promise<void> {
+		if (this.coldStartVerifyPromise) {
+			return this.coldStartVerifyPromise;
+		}
+
+		this.coldStartVerifyPromise = (async () => {
+			const startedAt = Date.now();
+			try {
+				await this.preloadColdStartCaches();
+
+				const pointStorage = getSharedIRPointStorageService(this.app);
+				const scheduleIndex = getSharedIRScheduleIndexService(this.app);
+				const dueIndex = getSharedIRDueDateIndexService(this.app);
+				const coordinator = getSharedIRCalendarBackgroundLoadCoordinator(
+					this.app,
+				);
+
+				// 错峰全量专题索引：从启动基线挪到此处，避免与日历壳抢盘。
+				// bootstrap 外层已按 HostCriticalWorkGuard 礼让；此处串行于 heavy-load 链。
+				const pointIndexRefresh = await coordinator.runHeavyLoad(
+					"warmup",
+					async () => {
+						// 启动时跳过的命名规范化，放到后台 verify 与索引刷新一起做。
+						await pointStorage.normalizePointFileNamingForMaintenance();
+						return pointStorage.refreshPointFilesIndexFromVault();
+					},
+				);
+				if (
+					pointIndexRefresh.added > 0 ||
+					pointIndexRefresh.updated > 0 ||
+					pointIndexRefresh.removed > 0
+				) {
+					logger.info(
+						"[IRProjectionRuntime] deferred point-files index synced from vault",
+						{
+							scanned: pointIndexRefresh.scanned,
+							topicCount: pointIndexRefresh.topicCount,
+							added: pointIndexRefresh.added,
+							updated: pointIndexRefresh.updated,
+							removed: pointIndexRefresh.removed,
+						},
+					);
+				}
+
+				let scheduleFresh = await scheduleIndex.warmDiskCache();
+				if (!scheduleFresh) {
+					// revision 已变：错峰 reconcile（优先壳上修补；无壳才维修全量）。
+					// 禁止打开路径同步 await；此处已在 bootstrap heavy-load 内。
+					await coordinator
+						.runHeavyLoad("warmup", async () => {
+							await scheduleIndex.reconcileStaleIndex();
+						})
+						.catch((error) => {
+							logger.debug(
+								"[IRProjectionRuntime] verify schedule reconcile failed",
+								error,
+							);
+						});
+					scheduleFresh = await scheduleIndex.warmDiskCache();
+				}
+
+				if (scheduleFresh) {
+					const leanEntries = await scheduleIndex.peekWarmLeanEntries();
+					if (leanEntries) {
+						await dueIndex.rebuildFromWarmLeanEntries(leanEntries);
+					} else {
+						const warmSources = await scheduleIndex.peekWarmScheduleSources();
+						if (warmSources) {
+							await dueIndex.rebuildFromWarmScheduleSources(warmSources);
+						}
+					}
+				}
+
+				recordBackgroundRebuild(Date.now() - startedAt);
+				logger.info("[IRProjectionRuntime] cold start caches verified", {
+					bg_rebuild_ms: getIRColdStartMetrics().bgRebuildMs,
+					durationMs: Date.now() - startedAt,
+					scheduleFresh,
+				});
+			} catch (error) {
+				this.coldStartVerifyPromise = null;
+				logger.warn("[IRProjectionRuntime] cold start verify failed:", error);
+			}
+		})();
+
+		return this.coldStartVerifyPromise;
+	}
+
+	/**
 	 * 确保投影达到指定就绪级别（默认 R1：今日/选中日列表可交互）。
 	 * 返回已恢复的月热力与优先日期投影，供 load 编排复用，避免重复 hydrate。
+	 * 只等壳预热，不等后台 verify。
 	 */
 	async ensureReady(
 		options: IRProjectionEnsureReadyOptions = {},
 	): Promise<IRProjectionEnsureReadyResult> {
+		const startedAt = Date.now();
 		await this.preloadColdStartCaches();
 
 		const minLevel = options.minLevel ?? "R1_day";
@@ -253,6 +357,14 @@ export class IRProjectionRuntime {
 		const hasMonthHeatmap =
 			monthKeys.length === 0 || Boolean(monthHeatmap && monthHeatmap.size > 0);
 		const level = this.getReadinessLevel(hasPriorityDates, hasMonthHeatmap);
+
+		recordShellReady(Date.now() - startedAt, projection?.source || level);
+		logger.info("[IRProjectionRuntime] shell ready", {
+			shell_ready_ms: getIRColdStartMetrics().shellReadyMs,
+			snapshot_reads: getIRColdStartMetrics().snapshotReads,
+			level,
+			source: projection?.source || null,
+		});
 
 		if (
 			IRProjectionRuntime.readinessRank(level) <
@@ -303,6 +415,7 @@ export class IRProjectionRuntime {
 		this.lastReconcileSessionKey = null;
 		// 允许下次 ensureReady 重新 preload（invalidate 后内存索引可能已空）。
 		this.coldStartPreloadPromise = null;
+		this.coldStartVerifyPromise = null;
 		// 全量失效时解除 L1 保护，避免 vault rebuild 被短暂跳过。
 		this.clearL1DayQueueFresh();
 	}
@@ -534,8 +647,8 @@ export class IRProjectionRuntime {
 
 		const completedIdsByDate = await this.loadCalendarProgressSafe();
 
-		// 无论是否有壳，冷路径都做 warm-only due 补洞（内存 map，禁止 snapshot 扫盘）。
-		// 仅有壳就跳过会导致：day-index 今日切片为空时，界面只剩历史回顾、看不到今日/逾期队列。
+		// 冷路径 due 补洞：仅用 warm lean/due；首屏禁止逐个读 .irdeck（数百逾期可达数十秒）。
+		// 缺失行留给后台 reconcile；禁止 listPointSnapshots 全量扫。
 		const merged = await mergeDueIndexIntoPriorityProjection(this.app, {
 			deckIds,
 			dateKeys,
@@ -597,15 +710,27 @@ export class IRProjectionRuntime {
 		} catch {
 			scheduleFingerprint = "";
 		}
-		// 无可靠 schedule 指纹时不恢复热力，避免过期热力把空列表误判为「已加载」。
-		if (!scheduleFingerprint) {
-			return null;
+		const cacheKey = queryService.buildQueryCacheKeyForDeckIds(deckIds || []);
+		const settingsFingerprint = queryService.getSettingsFingerprint();
+		const dayIndex = getSharedIRCalendarDayIndexService(this.app);
+		if (scheduleFingerprint) {
+			const fresh = await dayIndex.tryHydrateMonthHeatmap({
+				cacheKey,
+				settingsFingerprint,
+				monthKeys: normalizedMonthKeys,
+				scheduleFingerprint,
+			});
+			if (fresh) {
+				return fresh;
+			}
 		}
-		return getSharedIRCalendarDayIndexService(this.app).tryHydrateMonthHeatmap({
-			cacheKey: queryService.buildQueryCacheKeyForDeckIds(deckIds || []),
-			settingsFingerprint: queryService.getSettingsFingerprint(),
+		// 首屏 stale-while-revalidate：无匹配指纹时仍可先出月点阵。
+		return dayIndex.tryHydrateMonthHeatmap({
+			cacheKey,
+			settingsFingerprint,
 			monthKeys: normalizedMonthKeys,
-			scheduleFingerprint,
+			scheduleFingerprint: scheduleFingerprint || "stale",
+			allowStaleScheduleFingerprint: true,
 		});
 	}
 }

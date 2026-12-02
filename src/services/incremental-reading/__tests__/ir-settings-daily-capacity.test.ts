@@ -34,4 +34,14 @@ describe("normalizeIncrementalReadingSettings daily capacity migration", () => {
 
 		expect(normalized.dailyReadingPointCap).toBe(15);
 	});
+
+	it("migrates reading-list scheduleStrategy to universal processing default", () => {
+		const normalized = normalizeIncrementalReadingSettings({
+			scheduleStrategy: "reading-list",
+			maxAppearancesPerDay: 1,
+		});
+
+		expect(normalized.scheduleStrategy).toBe("processing");
+		expect(normalized.maxAppearancesPerDay).toBe(1);
+	});
 });

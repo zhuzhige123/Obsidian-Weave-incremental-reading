@@ -1,24 +1,33 @@
-/* Markdown block focus mode: dim text/annotation blocks; media always stays normal. */
+/* Markdown block focus mode: Border-style block focus (dim inactive, show active). */
 
 .weave-ir-md-block-focus {
 	--weave-ir-md-block-focus-normal-opacity: 0.15;
 }
 
-/* Dim normal editor lines (source / LP text). */
-.weave-ir-md-block-focus .cm-content > .cm-line {
+/*
+ * Match Border theme selectors (.cm-lineWrapping > .cm-line) and Obsidian LP
+ * (.cm-content > .cm-line). Do not require a single DOM shape.
+ */
+.weave-ir-md-block-focus .cm-editor .cm-line,
+.weave-ir-md-block-focus .cm-content > .cm-line,
+.weave-ir-md-block-focus .cm-lineWrapping > .cm-line {
 	opacity: var(--weave-ir-md-block-focus-normal-opacity);
 	transition: opacity 120ms ease;
 }
 
-.weave-ir-md-block-focus .cm-content > .cm-line.weave-ir-md-block-focus-active {
-	opacity: 1;
+.weave-ir-md-block-focus .cm-editor .cm-line.weave-ir-md-block-focus-active,
+.weave-ir-md-block-focus .cm-content > .cm-line.weave-ir-md-block-focus-active,
+.weave-ir-md-block-focus .cm-lineWrapping > .cm-line.weave-ir-md-block-focus-active {
+	opacity: 1 !important;
 }
 
 /*
  * Annotation / callout cards in Live Preview (non-media embeds only).
  * Videos/images are intentionally excluded so they always render normally.
  */
-.weave-ir-md-block-focus .cm-content > .cm-embed-block:not(.media-embed):not(.image-embed):not(.video-embed) {
+.weave-ir-md-block-focus
+	.cm-content
+	> .cm-embed-block:not(.media-embed):not(.image-embed):not(.video-embed) {
 	opacity: var(--weave-ir-md-block-focus-normal-opacity);
 	transition: opacity 120ms ease;
 }
@@ -26,7 +35,7 @@
 .weave-ir-md-block-focus
 	.cm-content
 	> .cm-embed-block.weave-ir-md-block-focus-active:not(.media-embed):not(.image-embed):not(.video-embed) {
-	opacity: 1;
+	opacity: 1 !important;
 }
 
 /* Media embeds: never participate in focus dimming. */
@@ -51,7 +60,7 @@
 .weave-ir-md-block-focus
 	.markdown-preview-sizer
 	> .weave-ir-md-block-focus-active {
-	opacity: 1;
+	opacity: 1 !important;
 }
 
 .weave-ir-md-block-focus .markdown-preview-sizer > .internal-embed,

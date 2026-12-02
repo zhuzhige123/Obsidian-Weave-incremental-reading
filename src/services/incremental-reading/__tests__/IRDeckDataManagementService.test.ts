@@ -1,9 +1,38 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { IRVaultPointFileEntry } from "../../../types/ir-data-management-types";
 import { IR_POINT_STORAGE_VERSION } from "../../../types/ir-point-storage-types";
+
+const refreshPointFilesIndexFromVaultMock = vi.fn().mockResolvedValue(undefined);
+const invalidatePointSnapshotListCacheMock = vi.fn();
+const invalidateScheduleRuntimeCachesMock = vi.fn();
+
+vi.mock("../IRPointStorageService", () => ({
+	getSharedIRPointStorageService: () => ({
+		initialize: vi.fn(),
+		refreshPointFilesIndexFromVault: refreshPointFilesIndexFromVaultMock,
+		invalidatePointSnapshotListCache: invalidatePointSnapshotListCacheMock,
+		listScatteredPointFileCatalogEntries: vi.fn().mockResolvedValue([]),
+		rewritePointFileToCurrentSchema: vi.fn(),
+		detectMergePointIdConflictsBetweenFiles: vi.fn(),
+		mergePointFilesIntoKeeper: vi.fn(),
+		normalizePointFileDataForPersistence: vi.fn(),
+		replacePointFileData: vi.fn(),
+	}),
+}));
+
+vi.mock("../IRStorageService", () => ({
+	IRStorageService: class {
+		invalidateScheduleRuntimeCaches = invalidateScheduleRuntimeCachesMock;
+	},
+}));
+
 import { IRDeckDataManagementService } from "../IRDeckDataManagementService";
 
 describe("IRDeckDataManagementService helpers", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
 	const service = {
 		buildDuplicateGroups(files: IRVaultPointFileEntry[]) {
 			return new IRDeckDataManagementService({} as any).buildDuplicateGroups(
@@ -24,6 +53,7 @@ describe("IRDeckDataManagementService helpers", () => {
 			topicId: "topic-a",
 			topicName: "Topic A",
 			pointCount: 10,
+			byteSize: 1024,
 			updatedAt: "2026-05-20T00:00:00.000Z",
 			isInCanonicalDir: true,
 		},
@@ -32,6 +62,7 @@ describe("IRDeckDataManagementService helpers", () => {
 			topicId: "topic-a",
 			topicName: "Topic A",
 			pointCount: 3,
+			byteSize: 512,
 			updatedAt: "2026-05-19T00:00:00.000Z",
 			isInCanonicalDir: false,
 		},
@@ -40,6 +71,7 @@ describe("IRDeckDataManagementService helpers", () => {
 			topicId: "topic-b",
 			topicName: "Topic B",
 			pointCount: 1,
+			byteSize: 256,
 			updatedAt: "2026-05-18T00:00:00.000Z",
 			isInCanonicalDir: false,
 		},
@@ -75,6 +107,7 @@ describe("IRDeckDataManagementService helpers", () => {
 				topicId: "topic-x",
 				topicName: "Topic",
 				pointCount: 5,
+				byteSize: 100,
 				updatedAt: "2026-05-20T00:00:00.000Z",
 				isInCanonicalDir: false,
 			},
@@ -83,6 +116,7 @@ describe("IRDeckDataManagementService helpers", () => {
 				topicId: "topic-x",
 				topicName: "Topic",
 				pointCount: 2,
+				byteSize: 80,
 				updatedAt: "2026-05-19T00:00:00.000Z",
 				isInCanonicalDir: false,
 			},
@@ -133,6 +167,29 @@ describe("IRDeckDataManagementService helpers", () => {
 		expect(
 			report.issues.find((issue) => issue.code === "schema_version")?.message,
 		).toContain(String(IR_POINT_STORAGE_VERSION));
+	});
+
+	it("deletes topic file via shared storage and fully invalidates schedule caches", async () => {
+		const topicPath = "weave Incremental reading/points/Topic.irdeck";
+		const files = new Set([topicPath]);
+		const adapter = {
+			exists: vi.fn(async (path: string) => files.has(path)),
+			remove: vi.fn(async (path: string) => {
+				files.delete(path);
+			}),
+		};
+		const deckService = new IRDeckDataManagementService({
+			vault: { adapter },
+		} as any);
+
+		await deckService.deleteVaultPointFile(topicPath);
+
+		expect(adapter.remove).toHaveBeenCalledWith(topicPath);
+		expect(refreshPointFilesIndexFromVaultMock).toHaveBeenCalledTimes(1);
+		expect(invalidatePointSnapshotListCacheMock).toHaveBeenCalledTimes(1);
+		expect(invalidateScheduleRuntimeCachesMock).toHaveBeenCalledWith({
+			scope: "full",
+		});
 	});
 
 	it("refuses to recover backup orphan when target path already exists", async () => {

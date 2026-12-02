@@ -21,9 +21,15 @@ import type {
 	CloudSyncInfo,
 	LicenseInfo,
 	LicensedProduct,
+	SponsorDisplayPreference,
 } from "../types/license";
 import { sanitizeCloudLicenseUserMessage } from "./activation-privacy";
 import { CloudLicenseValidator } from "./cloudLicenseValidator";
+import {
+	applyCloudSponsorFieldsToLicense,
+	resolveSponsorNicknameForActivation,
+	resolveSponsorProfileAfterCloud,
+} from "./sponsor-nickname";
 import {
 	DEVICE_FINGERPRINT_VERSION,
 	collectStableDeviceComponents,
@@ -35,6 +41,7 @@ import {
 	parseActivationCodeDataJson,
 	readActivationCodeData,
 } from "./license-code-parse";
+import { isCloudLicenseNetworkError } from "./license-cloud-network";
 import { assertSubmittedEmailMatchesActivationOwner } from "./license-owner-email";
 import {
 	LICENSED_PRODUCTS,
@@ -42,10 +49,13 @@ import {
 	mapActivationDataToEntitlements,
 	normalizeLicenseInfo,
 } from "./license-state";
+import { resolveProductOfflineAvailableExpiresAtMs } from "./license-validation-lease";
 import { vaultStorage } from "./vault-local-storage";
 
 // 重新导出类型供其他模块使用（向后兼容）
 export type { LicenseInfo, CloudSyncInfo, ActivationCodeData };
+
+const OFFLINE_AVAILABLE_WARNING = "云端暂时不可用，许可证处于离线可用状态";
 
 function getRuntimePlatformLabel(): string {
 	if (Platform.isWin) return "win32";
@@ -62,6 +72,11 @@ export class LicenseManager {
 	// 云端验证器
 	private cloudValidator: CloudLicenseValidator;
 	private app: App | null = null;
+	/**
+	 * In-process soft-offline flag. Also mirrored onto license.cloudSync.needsOnlineReconcile
+	 * so restarts cannot look fully online until a real cloud OK.
+	 */
+	private awaitingOnlineReconcile = false;
 
 	constructor() {
 		this.cloudValidator = new CloudLicenseValidator();
@@ -71,6 +86,44 @@ export class LicenseManager {
 		this.app = app;
 		this.cloudValidator.setApp(app);
 		ActivationAttemptLimiter.setApp(app);
+	}
+
+	/** User-triggered revalidation: clear HTTP cache so cloud is hit. */
+	prepareForcedCloudRevalidation(): void {
+		this.cloudValidator.clearCache();
+	}
+
+	isAwaitingOnlineReconcile(): boolean {
+		return this.awaitingOnlineReconcile;
+	}
+
+	private licenseNeedsOnlineReconcile(licenseInfo: LicenseInfo): boolean {
+		return this.awaitingOnlineReconcile || Boolean(licenseInfo.cloudSync?.needsOnlineReconcile);
+	}
+
+	private markAwaitingOnlineReconcile(licenseInfo: LicenseInfo): void {
+		this.awaitingOnlineReconcile = true;
+		if (!licenseInfo.cloudSync) {
+			licenseInfo.cloudSync = {
+				status: "synced",
+				syncedAt: "",
+				lastValidatedAt: "",
+				needsOnlineReconcile: true,
+			};
+			return;
+		}
+		licenseInfo.cloudSync.needsOnlineReconcile = true;
+	}
+
+	private clearAwaitingOnlineReconcile(licenseInfo?: LicenseInfo): void {
+		this.awaitingOnlineReconcile = false;
+		if (licenseInfo?.cloudSync && "needsOnlineReconcile" in licenseInfo.cloudSync) {
+			delete licenseInfo.cloudSync.needsOnlineReconcile;
+		}
+	}
+
+	private resolveOfflineAvailableExpiresAtMs(licenseInfo: LicenseInfo, nowMs = Date.now()): number {
+		return resolveProductOfflineAvailableExpiresAtMs(licenseInfo, nowMs);
 	}
 
 	/**
@@ -273,11 +326,15 @@ export class LicenseManager {
 		options?: {
 			targetProduct?: LicensedProduct;
 			previousDeviceFingerprint?: string;
+			sponsorNickname?: string;
+			existingSponsorNickname?: string;
+			sponsorDisplayPreference?: SponsorDisplayPreference;
 		},
 	): Promise<{
 		success: boolean;
 		licenseInfo?: LicenseInfo;
 		error?: string;
+		is_network_error?: boolean;
 		cloudInfo?: {
 			isFirstActivation?: boolean;
 			replacedOldDevice?: boolean;
@@ -287,37 +344,29 @@ export class LicenseManager {
 		};
 	}> {
 		try {
-			// 验证邮箱格式
-			if (!email || !this.isValidEmail(email)) {
-				return { success: false, error: "请输入有效的邮箱地址" };
+			const prepared = await this.prepareLocalActivation(
+				activationCode,
+				email,
+				options,
+			);
+			if (!prepared.ok) {
+				return { success: false, error: prepared.error };
 			}
-			const sanitizedEmail = email.toLowerCase().trim();
 
-			// 生成设备指纹
-			const deviceFingerprint = await this.generateDeviceFingerprint();
+			const { sanitizedEmail, deviceFingerprint, data } = prepared;
 			const previousDeviceFingerprint = String(
 				options?.previousDeviceFingerprint || "",
 			).trim();
-
-			// 本地RSA签名验证（必须通过）
-			const validation = await this.validateActivationCode(
-				activationCode,
-				deviceFingerprint,
-				options,
+			const submittedSponsorNickname = resolveSponsorNicknameForActivation(
+				options?.sponsorNickname,
+				options?.existingSponsorNickname,
 			);
-			if (!validation.isValid || !validation.data) {
-				return { success: false, error: validation.error };
-			}
-
-			const data = validation.data;
-
-			const ownerEmailCheck = assertSubmittedEmailMatchesActivationOwner(
-				sanitizedEmail,
-				data,
-			);
-			if (!ownerEmailCheck.ok) {
-				return { success: false, error: ownerEmailCheck.error };
-			}
+			const submittedSponsorDisplay: SponsorDisplayPreference | undefined =
+				submittedSponsorNickname
+					? "named"
+					: options?.sponsorDisplayPreference === "anonymous"
+						? "anonymous"
+						: undefined;
 
 			if (!isCloudLicenseConfigured()) {
 				return {
@@ -331,16 +380,25 @@ export class LicenseManager {
 				deviceFingerprint,
 				sanitizedEmail,
 				getRuntimePlatformLabel(),
-				previousDeviceFingerprint &&
+				{
+					...(previousDeviceFingerprint &&
 					previousDeviceFingerprint !== deviceFingerprint
-					? { previousDeviceFingerprint }
-					: undefined,
+						? { previousDeviceFingerprint }
+						: {}),
+					...(submittedSponsorNickname
+						? { sponsorNickname: submittedSponsorNickname }
+						: {}),
+					...(submittedSponsorDisplay
+						? { sponsorDisplayPreference: submittedSponsorDisplay }
+						: {}),
+				},
 			);
 
 			if (!cloudResult.success) {
 				return {
 					success: false,
 					error: cloudResult.error || "云端激活失败",
+					is_network_error: Boolean(cloudResult.is_network_error),
 				};
 			}
 
@@ -349,22 +407,26 @@ export class LicenseManager {
 				LICENSE_CLOUD_MAX_DEVICES,
 			);
 			const nowIso = new Date().toISOString();
+			const resolvedSponsor = resolveSponsorProfileAfterCloud(
+				{
+					submittedNickname: submittedSponsorNickname,
+					existingNickname: options?.existingSponsorNickname,
+					submittedDisplay: submittedSponsorDisplay,
+				},
+				{
+					sponsorNickname: cloudResult.sponsor_nickname,
+					sponsorDisplay: cloudResult.sponsor_display,
+				},
+			);
 
-			const licenseInfo: LicenseInfo = {
+			const licenseInfo = this.buildActivatedLicenseInfo({
 				activationCode,
-				isActivated: true,
-				activatedAt: nowIso,
 				deviceFingerprint,
-				expiresAt: cloudResult.expires_at || data.expiresAt,
-				productVersion: CURRENT_PLUGIN_VERSION,
-				licenseType: data.licenseType,
-				issuedProductId: data.productId,
-				entitlements: mapActivationDataToEntitlements(data),
-				features: Array.isArray(data.features) ? [...data.features] : [],
-				userId: data.userId,
+				data,
+				sanitizedEmail,
 				maxDevices,
-				fingerprintVersion: DEVICE_FINGERPRINT_VERSION,
-				boundEmail: sanitizedEmail,
+				nowIso,
+				expiresAt: cloudResult.expires_at || data.expiresAt,
 				cloudSync: {
 					status: "synced",
 					syncedAt: nowIso,
@@ -372,9 +434,13 @@ export class LicenseManager {
 					devicesUsed: cloudResult.devices_count ?? 1,
 					devicesMax: maxDevices,
 				},
-				source: "local",
-				metadata: data.metadata,
-			};
+				sponsorNickname: resolvedSponsor.sponsorNickname,
+				sponsorDisplayPreference: resolvedSponsor.sponsorDisplayPreference,
+				sponsorProfileCloudSynced: Boolean(
+					resolvedSponsor.sponsorNickname ||
+						resolvedSponsor.sponsorDisplayPreference === "anonymous",
+				),
+			});
 
 			logger.info("增量阅读许可证云端激活成功");
 
@@ -393,6 +459,195 @@ export class LicenseManager {
 			logger.error("许可证激活失败:", error);
 			return { success: false, error: "激活过程中发生错误" };
 		}
+	}
+
+	/**
+	 * 网络不可达时的本地暂存激活：保留邮箱绑定意图，cloudSync=pending，待联网后登记设备。
+	 * 仅应在在线激活明确判定为网络失败后由 UI 调用。
+	 */
+	async activateLicenseOffline(
+		activationCode: string,
+		email: string,
+		options?: {
+			targetProduct?: LicensedProduct;
+			sponsorNickname?: string;
+			existingSponsorNickname?: string;
+			sponsorDisplayPreference?: SponsorDisplayPreference;
+		},
+	): Promise<{
+		success: boolean;
+		licenseInfo?: LicenseInfo;
+		error?: string;
+	}> {
+		try {
+			const prepared = await this.prepareLocalActivation(
+				activationCode,
+				email,
+				options,
+			);
+			if (!prepared.ok) {
+				return { success: false, error: prepared.error };
+			}
+
+			const { sanitizedEmail, deviceFingerprint, data } = prepared;
+			const sponsorNickname = resolveSponsorNicknameForActivation(
+				options?.sponsorNickname,
+				options?.existingSponsorNickname,
+			);
+			const sponsorDisplayPreference: SponsorDisplayPreference | undefined =
+				sponsorNickname
+					? "named"
+					: options?.sponsorDisplayPreference === "anonymous"
+						? "anonymous"
+						: undefined;
+			const maxDevices = Math.min(
+				data.maxDevices ?? LICENSE_CLOUD_MAX_DEVICES,
+				LICENSE_CLOUD_MAX_DEVICES,
+			);
+			const nowIso = new Date().toISOString();
+
+			const licenseInfo = this.buildActivatedLicenseInfo({
+				activationCode,
+				deviceFingerprint,
+				data,
+				sanitizedEmail,
+				maxDevices,
+				nowIso,
+				expiresAt: data.expiresAt,
+				cloudSync: {
+					status: "pending",
+					syncedAt: "",
+					lastValidatedAt: "",
+					needsOnlineReconcile: true,
+					devicesMax: maxDevices,
+				},
+				sponsorNickname,
+				sponsorDisplayPreference,
+				sponsorProfileCloudSynced: false,
+			});
+			this.awaitingOnlineReconcile = true;
+
+			logger.info(
+				"增量阅读许可证离线暂存激活成功，待联网后完成云端设备登记",
+			);
+
+			return {
+				success: true,
+				licenseInfo,
+			};
+		} catch (error) {
+			logger.error("许可证离线激活失败:", error);
+			return { success: false, error: "激活过程中发生错误" };
+		}
+	}
+
+	private async prepareLocalActivation(
+		activationCode: string,
+		email: string,
+		options?: {
+			targetProduct?: LicensedProduct;
+			previousDeviceFingerprint?: string;
+		},
+	): Promise<
+		| {
+				ok: true;
+				sanitizedEmail: string;
+				deviceFingerprint: string;
+				data: ActivationCodeData;
+		  }
+		| { ok: false; error: string }
+	> {
+		if (!email || !this.isValidEmail(email)) {
+			return { ok: false, error: "请输入有效的邮箱地址" };
+		}
+		const sanitizedEmail = email.toLowerCase().trim();
+		const deviceFingerprint = await this.generateDeviceFingerprint();
+
+		const validation = await this.validateActivationCode(
+			activationCode,
+			deviceFingerprint,
+			options,
+		);
+		if (!validation.isValid || !validation.data) {
+			return { ok: false, error: validation.error || "激活码验证失败" };
+		}
+
+		const ownerEmailCheck = assertSubmittedEmailMatchesActivationOwner(
+			sanitizedEmail,
+			validation.data,
+		);
+		if (!ownerEmailCheck.ok) {
+			return { ok: false, error: ownerEmailCheck.error };
+		}
+
+		return {
+			ok: true,
+			sanitizedEmail,
+			deviceFingerprint,
+			data: validation.data,
+		};
+	}
+
+	private buildActivatedLicenseInfo(params: {
+		activationCode: string;
+		deviceFingerprint: string;
+		data: ActivationCodeData;
+		sanitizedEmail: string;
+		maxDevices: number;
+		nowIso: string;
+		expiresAt: string;
+		cloudSync: CloudSyncInfo;
+		sponsorNickname?: string;
+		sponsorDisplayPreference?: SponsorDisplayPreference;
+		sponsorProfileCloudSynced?: boolean;
+	}): LicenseInfo {
+		const {
+			activationCode,
+			deviceFingerprint,
+			data,
+			sanitizedEmail,
+			maxDevices,
+			nowIso,
+			expiresAt,
+			cloudSync,
+			sponsorNickname,
+			sponsorDisplayPreference,
+			sponsorProfileCloudSynced = false,
+		} = params;
+		const resolvedPreference: SponsorDisplayPreference | undefined =
+			sponsorNickname
+				? "named"
+				: sponsorDisplayPreference === "anonymous"
+					? "anonymous"
+					: undefined;
+		return {
+			activationCode,
+			isActivated: true,
+			activatedAt: nowIso,
+			deviceFingerprint,
+			expiresAt,
+			productVersion: CURRENT_PLUGIN_VERSION,
+			licenseType: data.licenseType,
+			issuedProductId: data.productId,
+			entitlements: mapActivationDataToEntitlements(data),
+			features: Array.isArray(data.features) ? [...data.features] : [],
+			userId: data.userId,
+			maxDevices,
+			fingerprintVersion: DEVICE_FINGERPRINT_VERSION,
+			boundEmail: sanitizedEmail,
+			...(sponsorNickname ? { sponsorNickname } : {}),
+			...(resolvedPreference
+				? {
+						sponsorDisplayPreference: resolvedPreference,
+						sponsorProfileSync: sponsorProfileCloudSynced
+							? { status: "synced" as const, syncedAt: nowIso }
+							: { status: "pending" as const },
+					}
+				: {}),
+			cloudSync,
+			source: "local",
+			metadata: data.metadata,
+		};
 	}
 
 	/**
@@ -433,11 +688,13 @@ export class LicenseManager {
 		licenseInfo: LicenseInfo,
 		options?: {
 			targetProduct?: LicensedProduct;
+			forceCloudValidation?: boolean;
 		},
 	): Promise<{
 		isValid: boolean;
 		error?: string;
 		warnings?: string[];
+		offlineGraceExpiresAtMs?: number | null;
 	}> {
 		const warnings: string[] = [];
 
@@ -449,11 +706,11 @@ export class LicenseManager {
 
 			// 基础状态检查
 			if (!normalizedLicense.isActivated) {
-				return { isValid: false, error: "许可证未激活" };
+				return { isValid: false, error: "许可证未激活", offlineGraceExpiresAtMs: null };
 			}
 
 			if (!normalizedLicense.activationCode) {
-				return { isValid: false, error: "激活码信息缺失" };
+				return { isValid: false, error: "激活码信息缺失", offlineGraceExpiresAtMs: null };
 			}
 
 			if (
@@ -463,6 +720,7 @@ export class LicenseManager {
 				return {
 					isValid: false,
 					error: this.getInvalidTargetProductMessage(options.targetProduct),
+					offlineGraceExpiresAtMs: null,
 				};
 			}
 
@@ -559,11 +817,15 @@ export class LicenseManager {
 				}
 			}
 
+			let offlineGraceExpiresAtMs: number | null | undefined;
 			if (normalizedLicense.boundEmail && isCloudLicenseConfigured()) {
+				const cloudOpts = { forceCloudValidation: options?.forceCloudValidation === true };
 				const cloudCheck = await this.performCloudValidation(
 					normalizedLicense,
 					currentFingerprint,
 					warnings,
+					pendingPreviousFingerprint,
+					cloudOpts,
 				);
 				if (!cloudCheck.ok) {
 					const notRegistered =
@@ -582,18 +844,28 @@ export class LicenseManager {
 								normalizedLicense,
 								currentFingerprint,
 								warnings,
+								pendingPreviousFingerprint,
+								cloudOpts,
 							);
 							if (retry.ok) {
 								Object.assign(licenseInfo, normalizedLicense);
 								return {
 									isValid: true,
 									warnings: warnings.length > 0 ? warnings : undefined,
+									...(retry.offlineGraceExpiresAtMs !== undefined
+										? { offlineGraceExpiresAtMs: retry.offlineGraceExpiresAtMs }
+										: {}),
 								};
 							}
 						}
 					}
-					return { isValid: false, error: cloudCheck.error };
+					return {
+						isValid: false,
+						error: cloudCheck.error,
+						offlineGraceExpiresAtMs: cloudCheck.offlineGraceExpiresAtMs ?? null,
+					};
 				}
+				offlineGraceExpiresAtMs = cloudCheck.offlineGraceExpiresAtMs;
 			}
 
 			// 重新验证激活码
@@ -603,7 +875,7 @@ export class LicenseManager {
 				options,
 			);
 			if (!validation.isValid) {
-				return { isValid: false, error: validation.error };
+				return { isValid: false, error: validation.error, offlineGraceExpiresAtMs: null };
 			}
 
 			// 验证产品版本兼容性
@@ -630,10 +902,11 @@ export class LicenseManager {
 			return {
 				isValid: true,
 				warnings: warnings.length > 0 ? warnings : undefined,
+				...(offlineGraceExpiresAtMs !== undefined ? { offlineGraceExpiresAtMs } : {}),
 			};
 		} catch (error) {
 			logger.error("许可证验证失败:", error);
-			return { isValid: false, error: "验证过程中发生错误" };
+			return { isValid: false, error: "验证过程中发生错误", offlineGraceExpiresAtMs: null };
 		}
 	}
 
@@ -703,7 +976,7 @@ export class LicenseManager {
 		currentFingerprint: string,
 		previousDeviceFingerprint: string,
 		warnings: string[],
-	): Promise<{ ok: boolean; error?: string }> {
+	): Promise<{ ok: boolean; error?: string; deferredForNetwork?: boolean }> {
 		if (!licenseInfo.boundEmail || !licenseInfo.activationCode) {
 			return { ok: false };
 		}
@@ -715,12 +988,38 @@ export class LicenseManager {
 				currentFingerprint,
 				licenseInfo.boundEmail,
 				getRuntimePlatformLabel(),
-				previous && previous !== currentFingerprint
-					? { previousDeviceFingerprint: previous }
-					: undefined,
+				{
+					...(previous && previous !== currentFingerprint
+						? { previousDeviceFingerprint: previous }
+						: {}),
+					...(licenseInfo.sponsorNickname
+						? { sponsorNickname: licenseInfo.sponsorNickname }
+						: {}),
+					...(licenseInfo.sponsorDisplayPreference
+						? {
+								sponsorDisplayPreference:
+									licenseInfo.sponsorDisplayPreference,
+							}
+						: {}),
+				},
 			);
 
 			if (!cloudResult.success) {
+				if (cloudResult.is_network_error) {
+					logger.warn("许可证云端设备登记暂时不可用");
+					if (
+						licenseInfo.cloudSync?.status === "pending" ||
+						licenseInfo.cloudSync?.status === "failed"
+					) {
+						licenseInfo.cloudSync = {
+							...licenseInfo.cloudSync,
+							status: "pending",
+							needsOnlineReconcile: true,
+							errorMessage: cloudResult.error,
+						};
+					}
+					return { ok: true, deferredForNetwork: true };
+				}
 				return {
 					ok: false,
 					error: cloudResult.error || "云端设备登记失败",
@@ -754,6 +1053,9 @@ export class LicenseManager {
 			return { ok: true };
 		} catch (error) {
 			logger.error("云端设备重新登记失败:", error);
+			if (isCloudLicenseNetworkError(error)) {
+				return { ok: true, deferredForNetwork: true };
+			}
 			return {
 				ok: false,
 				error: error instanceof Error ? error.message : "云端设备重新登记失败",
@@ -768,22 +1070,59 @@ export class LicenseManager {
 		licenseInfo: LicenseInfo,
 		currentFingerprint: string,
 		warnings: string[],
-	): Promise<{ ok: boolean; error?: string }> {
+		previousDeviceFingerprint = "",
+		options?: { forceCloudValidation?: boolean },
+	): Promise<{ ok: boolean; error?: string; offlineGraceExpiresAtMs?: number | null }> {
 		try {
 			if (!licenseInfo.boundEmail) {
 				return { ok: true };
 			}
 
-			const needsValidation = this.shouldPerformCloudValidation(licenseInfo);
+			const forceCloudValidation = options?.forceCloudValidation === true;
+			if (forceCloudValidation) {
+				this.prepareForcedCloudRevalidation();
+			} else if (this.licenseNeedsOnlineReconcile(licenseInfo)) {
+				this.awaitingOnlineReconcile = true;
+			}
+
+			const syncStatus = licenseInfo.cloudSync?.status;
+			if (syncStatus === "pending" || syncStatus === "failed") {
+				const reconciled = await this.reconcileCloudDeviceRegistration(
+					licenseInfo,
+					currentFingerprint,
+					previousDeviceFingerprint,
+					warnings,
+				);
+				if (reconciled.ok) {
+					if (reconciled.deferredForNetwork) {
+						this.markAwaitingOnlineReconcile(licenseInfo);
+						warnings.push(OFFLINE_AVAILABLE_WARNING);
+						return {
+							ok: true,
+							offlineGraceExpiresAtMs: this.resolveOfflineAvailableExpiresAtMs(licenseInfo),
+						};
+					}
+					this.clearAwaitingOnlineReconcile(licenseInfo);
+					return { ok: true, offlineGraceExpiresAtMs: null };
+				}
+				return {
+					ok: false,
+					error: reconciled.error || "云端设备登记失败，请重新激活",
+					offlineGraceExpiresAtMs: null,
+				};
+			}
+
+			const needsValidation =
+				forceCloudValidation || this.shouldPerformCloudValidation(licenseInfo);
 			if (!needsValidation) {
-				return { ok: true };
+				return { ok: true, offlineGraceExpiresAtMs: null };
 			}
 
 			const cloudResult = await this.cloudValidator.validate(
 				licenseInfo.activationCode,
 				currentFingerprint,
 				licenseInfo.boundEmail,
-				{ bypassCache: true },
+				{ bypassCache: forceCloudValidation || needsValidation },
 			);
 
 			if (cloudResult.valid) {
@@ -799,27 +1138,70 @@ export class LicenseManager {
 						licenseInfo.cloudSync?.devicesMax ??
 						licenseInfo.maxDevices,
 				};
-				return { ok: true };
+				const hydrated = applyCloudSponsorFieldsToLicense(licenseInfo, {
+					sponsorNickname: cloudResult.sponsor_nickname,
+					sponsorDisplay: cloudResult.sponsor_display,
+				});
+				if (hydrated !== licenseInfo) {
+					Object.assign(licenseInfo, hydrated);
+				}
+				this.clearAwaitingOnlineReconcile(licenseInfo);
+				return { ok: true, offlineGraceExpiresAtMs: null };
 			}
 
 			if (cloudResult.is_network_error) {
-				logger.warn("许可证云端验证暂时不可用");
-				warnings.push("许可证验证暂时不可用，请稍后重试");
-				return { ok: true };
+				logger.warn("许可证云端验证暂时不可用，保持本地授权继续可用");
+				this.markAwaitingOnlineReconcile(licenseInfo);
+				warnings.push(OFFLINE_AVAILABLE_WARNING);
+				return {
+					ok: true,
+					offlineGraceExpiresAtMs: this.resolveOfflineAvailableExpiresAtMs(licenseInfo),
+				};
 			}
 
+			const reconciled = await this.reconcileCloudDeviceRegistration(
+				licenseInfo,
+				currentFingerprint,
+				previousDeviceFingerprint,
+				warnings,
+			);
+			if (reconciled.ok) {
+				if (reconciled.deferredForNetwork) {
+					this.markAwaitingOnlineReconcile(licenseInfo);
+					warnings.push(OFFLINE_AVAILABLE_WARNING);
+					return {
+						ok: true,
+						offlineGraceExpiresAtMs: this.resolveOfflineAvailableExpiresAtMs(licenseInfo),
+					};
+				}
+				this.clearAwaitingOnlineReconcile(licenseInfo);
+				return { ok: true, offlineGraceExpiresAtMs: null };
+			}
+
+			this.clearAwaitingOnlineReconcile(licenseInfo);
 			return {
 				ok: false,
 				error: sanitizeCloudLicenseUserMessage(
-					cloudResult.error ||
+					reconciled.error ||
+						cloudResult.error ||
 						"云端验证失败，此设备可能已被其他设备挤占，请重新激活",
 				),
+				offlineGraceExpiresAtMs: null,
 			};
 		} catch (error) {
 			logger.error("云端验证错误:", error);
+			if (isCloudLicenseNetworkError(error)) {
+				this.markAwaitingOnlineReconcile(licenseInfo);
+				warnings.push(OFFLINE_AVAILABLE_WARNING);
+				return {
+					ok: true,
+					offlineGraceExpiresAtMs: this.resolveOfflineAvailableExpiresAtMs(licenseInfo),
+				};
+			}
 			return {
 				ok: false,
 				error: error instanceof Error ? error.message : "云端验证异常",
+				offlineGraceExpiresAtMs: null,
 			};
 		}
 	}
@@ -829,6 +1211,15 @@ export class LicenseManager {
 			return false;
 		}
 
+		if (this.licenseNeedsOnlineReconcile(licenseInfo)) {
+			return true;
+		}
+
+		const syncStatus = licenseInfo.cloudSync?.status;
+		if (syncStatus === "pending" || syncStatus === "failed") {
+			return true;
+		}
+
 		if (!licenseInfo.cloudSync?.lastValidatedAt) {
 			return true;
 		}
@@ -836,6 +1227,9 @@ export class LicenseManager {
 		const lastValidated = new Date(
 			licenseInfo.cloudSync.lastValidatedAt,
 		).getTime();
+		if (Number.isNaN(lastValidated)) {
+			return true;
+		}
 		const daysSince = (Date.now() - lastValidated) / (1000 * 60 * 60 * 24);
 		return daysSince >= LICENSE_CLOUD_REVALIDATION_DAYS;
 	}

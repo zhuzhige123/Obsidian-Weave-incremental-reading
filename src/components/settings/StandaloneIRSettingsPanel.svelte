@@ -12,8 +12,10 @@
     PremiumFeatureGuard,
     PREMIUM_FEATURES,
   } from "../../services/premium/PremiumFeatureGuard";
+  import { ensureIRPremiumFeature } from "../../services/premium/ir-premium";
   import { openObsidianWebUrl } from "../../services/obsidian/obsidian-open-web-url";
   import { getSharedMarkdownBlockFocusModeService } from "../../services/ui/MarkdownBlockFocusModeService";
+  import { resolveParagraphWorkbenchDisplaySettings } from "../../services/incremental-reading/paragraph-workbench/paragraph-reading-shell";
   import {
     applyPluginUiLanguagePreference,
     LANGUAGE_OPTION_LABEL_KEYS,
@@ -27,7 +29,7 @@
     type StandaloneIRSettingsTabId,
   } from "./standalone-ir-settings-search";
 
-  const QQ_PUBLIC_GROUP_URL = "https://qm.qq.com/q/9uyMPAFLXO";
+  const QQ_PUBLIC_GROUP_URL = "https://qm.qq.com/q/4IawClcfjq";
   const OTHER_GROUPS_DOCS_URL =
     "https://iwi05cktlph.feishu.cn/wiki/GJiZwgcU8icgF9k8p3pcVAjcngg";
   const WEAVE_WEBSITE_URL =
@@ -66,6 +68,21 @@
     });
   }
 
+  function canUsePremiumFeature(featureId: string): boolean {
+    return PremiumFeatureGuard.getInstance().canUseFeature(featureId);
+  }
+
+  function premiumFeatureTitle(baseTitle: string, featureId: string): string {
+    return PremiumFeatureGuard.getInstance().getFeatureEntryTitle(
+      baseTitle,
+      featureId,
+    );
+  }
+
+  function ensurePremiumFeature(featureId: string): boolean {
+    return ensureIRPremiumFeature(plugin.app, featureId);
+  }
+
   let tabs = $derived.by(() => {
     stateVersion;
     const baseTabs: Array<{ id: StandaloneIRSettingsTabId; label: string; icon: string }> = [
@@ -73,13 +90,8 @@
       { id: "core-scheduling", label: t("irSettings.standalone.tabs.coreScheduling"), icon: "" },
     ];
 
-    const shouldShowAdvancedTab =
-      shouldShowPremiumFeatureEntry(PREMIUM_FEATURES.SCHEDULING_STRATEGY_SETTINGS)
-      || shouldShowPremiumFeatureEntry(PREMIUM_FEATURES.INTERLEAVE_LEARNING_SETTINGS)
-      || shouldShowPremiumFeatureEntry(PREMIUM_FEATURES.TAG_GROUPS);
-    if (shouldShowAdvancedTab) {
-      baseTabs.push({ id: "advanced", label: t("irSettings.standalone.tabs.advanced"), icon: "" });
-    }
+    // Always show Tags: YAML sync is free; tag-group manager may still be locked.
+    baseTabs.push({ id: "advanced", label: t("irSettings.standalone.tabs.advanced"), icon: "" });
 
     baseTabs.push(
       { id: "license", label: t("irSettings.standalone.tabs.license"), icon: "" },
@@ -255,6 +267,32 @@
     getSharedMarkdownBlockFocusModeService(plugin.app).onSettingChanged(enabled === true);
   }
 
+  let openMarkdownBlockPointsInWorkbench = $derived(
+    resolveParagraphWorkbenchDisplaySettings(
+      incrementalReadingSettings.paragraphWorkbench,
+    ).openMarkdownBlockPointsInWorkbench,
+  );
+
+  async function commitOpenMarkdownBlockPointsInWorkbench(
+    enabled: boolean,
+  ): Promise<void> {
+    if (
+      enabled === true &&
+      !ensurePremiumFeature(PREMIUM_FEATURES.PARAGRAPH_WORKBENCH)
+    ) {
+      return;
+    }
+    await updateIncrementalReadingField((settings) => {
+      const current = resolveParagraphWorkbenchDisplaySettings(
+        settings.paragraphWorkbench,
+      );
+      settings.paragraphWorkbench = {
+        ...current,
+        openMarkdownBlockPointsInWorkbench: enabled === true,
+      };
+    });
+  }
+
   async function commitLastFolder(): Promise<void> {
     const nextValue = lastFolderDraft.trim();
     if (nextValue === (incrementalReadingSettings.selectionQuickCreateLastFolder ?? "")) {
@@ -278,6 +316,7 @@
       }
     });
   }
+
 </script>
 
 <div class="standalone-ir-settings-root weave-settings">
@@ -303,57 +342,78 @@
       <section class="standalone-ir-settings-section">
         <div class="standalone-ir-settings-group standalone-ir-settings-group--panel">
           <div class="standalone-ir-settings-group-header">
-            <h3 class="standalone-ir-settings-group-title with-accent-bar accent-purple">{t("irSettings.standalone.language.title")}</h3>
-            <p class="standalone-ir-settings-group-description">{t("irSettings.standalone.language.description")}</p>
+            <h3 class="standalone-ir-settings-group-title with-accent-bar accent-purple">{t("irSettings.standalone.generalPrefs.title")}</h3>
+            <p class="standalone-ir-settings-group-description">{t("irSettings.standalone.generalPrefs.description")}</p>
           </div>
-          <div class="standalone-ir-storage-row">
-            <div class="standalone-ir-storage-info">
-              <div class="standalone-ir-storage-name">{t("irSettings.standalone.language.title")}</div>
+          <div class="standalone-ir-storage-list">
+            <div class="standalone-ir-premium-preview-setting-row standalone-ir-prefs-row">
+              <div class="standalone-ir-premium-preview-setting-copy">
+                <div class="standalone-ir-storage-name">{t("irSettings.standalone.language.title")}</div>
+                <p class="standalone-ir-storage-desc">{t("irSettings.standalone.language.description")}</p>
+              </div>
+              <div class="standalone-ir-language-control">
+                <ObsidianSettingDropdown
+                  compact
+                  options={languageOptions}
+                  value={uiLanguageDraft}
+                  onChange={(value) => {
+                    void commitUiLanguage(value as PluginUiLanguagePreference);
+                  }}
+                />
+              </div>
             </div>
-            <div class="standalone-ir-storage-control">
-              <ObsidianSettingDropdown
+
+            <div class="standalone-ir-premium-preview-setting-row standalone-ir-prefs-row">
+              <div class="standalone-ir-premium-preview-setting-copy">
+                <div class="standalone-ir-storage-name">{t("irSettings.standalone.premiumPreview.title")}</div>
+                <p class="standalone-ir-storage-desc">{t("irSettings.standalone.premiumPreview.description")}</p>
+              </div>
+              <ObsidianSettingToggle
                 compact
-                options={languageOptions}
-                value={uiLanguageDraft}
-                onChange={(value) => {
-                  void commitUiLanguage(value as PluginUiLanguagePreference);
+                value={showPremiumFeaturesPreviewDraft}
+                onChange={(enabled) => {
+                  void commitPremiumFeaturesPreviewEnabled(enabled);
                 }}
               />
             </div>
+
+            <div class="standalone-ir-premium-preview-setting-row standalone-ir-prefs-row">
+              <div class="standalone-ir-premium-preview-setting-copy">
+                <div class="standalone-ir-storage-name">{t("irSettings.markdownBlockFocusModeTitle")}</div>
+                <p class="standalone-ir-storage-desc">{t("irSettings.markdownBlockFocusModeDesc")}</p>
+              </div>
+              <ObsidianSettingToggle
+                compact
+                value={incrementalReadingSettings.markdownBlockFocusModeEnabled === true}
+                onChange={(enabled) => {
+                  void commitMarkdownBlockFocusModeEnabled(enabled);
+                }}
+              />
+            </div>
+
+            {#if shouldShowPremiumFeatureEntry(PREMIUM_FEATURES.PARAGRAPH_WORKBENCH) || canUsePremiumFeature(PREMIUM_FEATURES.PARAGRAPH_WORKBENCH)}
+              <div class="standalone-ir-premium-preview-setting-row standalone-ir-prefs-row">
+                <div class="standalone-ir-premium-preview-setting-copy">
+                  <div class="standalone-ir-storage-name">{premiumFeatureTitle(t("irParagraphWorkbench.openMarkdownBlockPointsInWorkbenchLabel"), PREMIUM_FEATURES.PARAGRAPH_WORKBENCH)}</div>
+                  <p class="standalone-ir-storage-desc">{t("irParagraphWorkbench.openMarkdownBlockPointsInWorkbenchDesc")}</p>
+                </div>
+                <ObsidianSettingToggle
+                  compact
+                  value={canUsePremiumFeature(PREMIUM_FEATURES.PARAGRAPH_WORKBENCH) && openMarkdownBlockPointsInWorkbench}
+                  onChange={(enabled) => {
+                    void commitOpenMarkdownBlockPointsInWorkbench(enabled);
+                  }}
+                />
+              </div>
+            {/if}
           </div>
         </div>
 
-        <div class="standalone-ir-settings-group standalone-ir-settings-group--panel">
-          <div class="standalone-ir-premium-preview-setting-row">
-            <div class="standalone-ir-premium-preview-setting-copy">
-              <h3 class="standalone-ir-settings-group-title with-accent-bar accent-purple">{t("irSettings.standalone.premiumPreview.title")}</h3>
-              <p class="standalone-ir-settings-group-description">{t("irSettings.standalone.premiumPreview.description")}</p>
-            </div>
-            <ObsidianSettingToggle
-              compact
-              value={showPremiumFeaturesPreviewDraft}
-              onChange={(enabled) => {
-                void commitPremiumFeaturesPreviewEnabled(enabled);
-              }}
-            />
-          </div>
-        </div>
-
-        <div class="standalone-ir-settings-group standalone-ir-settings-group--panel">
-          <div class="standalone-ir-premium-preview-setting-row">
-            <div class="standalone-ir-premium-preview-setting-copy">
-              <h3 class="standalone-ir-settings-group-title with-accent-bar accent-purple">{t("irSettings.markdownBlockFocusModeTitle")}</h3>
-              <p class="standalone-ir-settings-group-description">{t("irSettings.markdownBlockFocusModeDesc")}</p>
-            </div>
-            <ObsidianSettingToggle
-              compact
-              value={incrementalReadingSettings.markdownBlockFocusModeEnabled === true}
-              onChange={(enabled) => {
-                void commitMarkdownBlockFocusModeEnabled(enabled);
-              }}
-            />
-          </div>
-        </div>
+        <IncrementalReadingSettingsSection
+          {plugin}
+          showTabs={false}
+          forcedTab="general"
+        />
 
         {#if shouldShowPremiumFeatureEntry(PREMIUM_FEATURES.FOLDER_SUBSCRIPTION)}
           <IncrementalReadingSettingsSection
@@ -690,14 +750,36 @@
     min-width: 0;
   }
 
+  .standalone-ir-prefs-row {
+    border-radius: var(--standalone-ir-radius-m);
+    background: var(--background-secondary);
+    padding: var(--standalone-ir-space-4) var(--standalone-ir-space-6);
+  }
+
+  .standalone-ir-language-control {
+    display: flex;
+    align-items: center;
+    flex: 0 1 clamp(12rem, 36%, 18rem);
+    width: clamp(12rem, 36%, 18rem);
+    max-width: 100%;
+  }
+
+  .standalone-ir-language-control :global(.ir-obsidian-setting-dropdown-host) {
+    width: 100%;
+  }
+
+  .standalone-ir-language-control :global(.ir-obsidian-setting-dropdown-host .dropdown) {
+    width: 100%;
+    max-width: 100%;
+  }
+
 
   .standalone-ir-settings-root :global(.incremental-reading-settings) {
     gap: 0;
     padding: 0;
   }
 
-  .standalone-ir-settings-root :global(.incremental-reading-settings .incremental-reading-tab-content),
-  .standalone-ir-settings-root :global(.incremental-reading-settings .incremental-reading-tab-followup) {
+  .standalone-ir-settings-root :global(.incremental-reading-settings .incremental-reading-tab-content) {
     gap: var(--standalone-ir-space-6);
   }
 
@@ -899,6 +981,18 @@
 
     .standalone-ir-premium-preview-setting-row :global(.ir-obsidian-setting-toggle-host) {
       align-self: flex-end;
+    }
+
+    .standalone-ir-prefs-row {
+      padding: 1rem;
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .standalone-ir-language-control {
+      width: 100%;
+      max-width: 100%;
+      flex-basis: auto;
     }
 
     .standalone-ir-settings-root :global(.incremental-reading-settings.settings-layout-flat .row) {

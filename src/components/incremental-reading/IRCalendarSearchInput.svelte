@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { vaultStorage } from '../../utils/vault-local-storage';
-  import { Menu, SearchComponent, TFolder, type App } from 'obsidian';
+  import { Menu, SearchComponent, type App } from 'obsidian';
   import EnhancedIcon from '../ui/EnhancedIcon.svelte';
   import FloatingMenu from '../ui/FloatingMenu.svelte';
   import { ICON_NAMES } from '../../icons/index.js';
@@ -13,6 +13,7 @@
   import { tr } from '../../utils/i18n';
   import { SCHEDULE_ITEM_TYPE_BADGES } from '../../services/incremental-reading/IRCalendarScheduleItemTypeBadge';
   import { formatCalendarDateKey } from './ir-calendar-date';
+  import { collectVaultFolderPaths } from './ir-calendar-search-folders';
 
   const SEARCH_HISTORY_DATA_SOURCE = 'incremental-reading';
 
@@ -83,6 +84,7 @@
   let suggestionSearchHostEl: HTMLDivElement | null = $state(null);
   let suggestionSearchComponent: SearchComponent | null = null;
   let suppressSuggestionSearchChange = false;
+  let cachedFolderPaths: string[] | null = null;
   let t = $derived($tr);
   let resolvedPlaceholder = $derived(placeholder || t('management.cardSearch.defaultPlaceholder'));
 
@@ -246,9 +248,20 @@
       logger.error(t('management.cardSearch.loadHistoryFailed'), error);
     }
 
+    const onVaultStructureChanged = () => {
+      invalidateFolderCache();
+    };
+    const vault = app.vault;
+    const createRef = vault?.on?.('create', onVaultStructureChanged);
+    const deleteRef = vault?.on?.('delete', onVaultStructureChanged);
+    const renameRef = vault?.on?.('rename', onVaultStructureChanged);
+
     return () => {
       showDropdown = false;
       closeActiveMenu();
+      if (createRef) vault.offref(createRef);
+      if (deleteRef) vault.offref(deleteRef);
+      if (renameRef) vault.offref(renameRef);
     };
   });
 
@@ -495,20 +508,16 @@
     }
   }
 
+  function invalidateFolderCache(): void {
+    cachedFolderPaths = null;
+  }
+
   function collectFolders(): string[] {
-    const folders = new Set<string>(['/']);
-
-    function walk(folder: TFolder) {
-      for (const child of folder.children) {
-        if (child instanceof TFolder) {
-          folders.add(child.path);
-          walk(child);
-        }
-      }
+    if (cachedFolderPaths) {
+      return cachedFolderPaths;
     }
-
-    walk(app.vault.getRoot());
-    return Array.from(folders).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    cachedFolderPaths = collectVaultFolderPaths(app.vault.getRoot());
+    return cachedFolderPaths;
   }
 
   function openFolderPicker() {

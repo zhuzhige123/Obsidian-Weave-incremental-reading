@@ -9,7 +9,7 @@ import {
 import type { TocItem } from "./types";
 
 /**
- * 为 IR 导入流程加载书籍目录：委托 Weave EPUB 阅读器插件。
+ * 为 IR 导入流程加载书籍目录：委托 Weave Reader 插件。
  */
 export async function loadEpubTocForIrImport(
 	app: App,
@@ -39,5 +39,5 @@ function buildLegacyReaderRequiredMessage(filePath: string): string {
 		extension && extension !== "epub"
 			? `（当前为 .${extension}，需阅读器支持该格式）`
 			: "";
-	return `导入书籍目录需要启用 Weave EPUB 阅读器插件${formatHint}。请在社区插件中安装并启用「weave-epub-reader」。`;
+	return `导入书籍目录需要启用 Weave Reader 插件${formatHint}。请在社区插件中安装并启用「weave-epub-reader」。`;
 }

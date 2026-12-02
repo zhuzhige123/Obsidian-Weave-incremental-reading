@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+	formatIRPriorityLabel,
+	formatIRPriorityValue,
 	getIRPriorityPalette,
 	getIRPriorityStyle,
 	getIRPriorityTextColor,
+	normalizeIRPriorityDisplayNumber,
 	resolveIRPriorityTier,
 } from "../IRPriorityDisplay";
 
@@ -53,5 +56,14 @@ describe("IRPriorityDisplay", () => {
 	it("uses muted token when priority text color is unset", () => {
 		expect(getIRPriorityTextColor(undefined)).toBe("var(--text-muted)");
 		expect(getIRPriorityTextColor(8)).toBe("#C6284A");
+	});
+
+	it("formats badge values without float noise", () => {
+		expect(normalizeIRPriorityDisplayNumber(6.199999999999999)).toBe(6.2);
+		expect(formatIRPriorityValue(6.199999999999999)).toBe("6.2");
+		expect(formatIRPriorityValue(6.65)).toBe("6.7");
+		expect(formatIRPriorityValue(5)).toBe("5");
+		expect(formatIRPriorityValue(Number.NaN, 5)).toBe("5");
+		expect(formatIRPriorityLabel(6.199999999999999)).toBe("P6.2");
 	});
 });

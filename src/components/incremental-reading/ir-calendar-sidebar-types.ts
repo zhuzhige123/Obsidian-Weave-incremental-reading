@@ -1,5 +1,6 @@
 import type { ScheduleItem } from "../../services/incremental-reading/IRCalendarScheduleItem";
 import type { IRDailyLoadOverloadLevel } from "../../services/incremental-reading/IRDailyLoadAllocator";
+import type { IRCalendarActiveReadingTimerState } from "../../stores/ir-calendar-timer-store";
 
 export type IRCalendarDataPhase =
 	| "cold_start_blocking"
@@ -51,6 +52,7 @@ export interface IRCalendarMaterialListProps {
 	displayedMaterials: ScheduleItem[];
 	hasActiveSearch: boolean;
 	displayedMaterialDateKeys: Map<string, string>;
+	listWindowKey: string;
 	continuousReadingEnabled: boolean;
 	expandedMaterialIds: Set<string>;
 	loadingSiblings: Set<string>;
@@ -98,12 +100,9 @@ export interface IRCalendarMaterialListProps {
 		event: MouseEvent,
 		material: ScheduleItem,
 	) => void;
-	isTimerRunningForBlock: (blockId: string) => boolean;
-	getDisplayedTimerSeconds: (blockId: string) => number;
-	getReadingTimerButtonTitle: (blockId: string) => string;
+	activeReadingTimer: IRCalendarActiveReadingTimerState | null;
+	timerTotalsByBlockId: Record<string, number>;
 	toggleReadingTimer: (material: ScheduleItem) => Promise<void>;
-	formatCompactTimerDuration: (totalSeconds: number) => string;
-	formatTimerDuration: (totalSeconds: number) => string;
 	formatSiblingDueDate: (nextRepDate: number) => string;
 	batchSelectionMode: boolean;
 	isBatchSelected: (materialId: string) => boolean;
