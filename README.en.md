@@ -8,6 +8,9 @@
 <a href="https://github.com/zhuzhige123/Obsidian-Weave-incremental-reading/stargazers"><img alt="stars" src="https://img.shields.io/github/stars/zhuzhige123/Obsidian-Weave-incremental-reading"></a>
 </p>
 
+
+> **QQ group**: 967974195 · **Tutorial videos**: [Bilibili](https://space.bilibili.com/33138636) · [Xiaohongshu](https://www.xiaohongshu.com/user/profile/5c9ad1ae000000001102ca65) · **Docs**: [Tutorials](https://obsidian-weave.xyz/#tutorials-ir) · **Email**: tutaoyuan8@outlook.com
+
 **Languages:** [简体中文](README.md#中文文档) · [English](README.md#english-documentation) · [繁體中文](README.zh-TW.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md) · [العربية](README.ar.md)
 
 Full docs are in **[README.md](README.md)**:

@@ -14,6 +14,8 @@
 
 **文档语言：** [简体中文](#中文文档) · [English](#english-documentation) · [繁體中文](README.zh-TW.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Русский](README.ru.md) · [العربية](README.ar.md)
 
+> **QQ 群**：967974195 · **教程视频**：[哔哩哔哩](https://space.bilibili.com/33138636) · [小红书](https://www.xiaohongshu.com/user/profile/5c9ad1ae000000001102ca65) · **教程文档**：[官网教程](https://obsidian-weave.xyz/#tutorials-ir) · **开发者邮箱**：tutaoyuan8@outlook.com
+
 <div align="center">
 
 <img alt="image" src="https://github.com/user-attachments/assets/e24709ca-c0b0-4010-9b6c-88e932d58280" />
@@ -257,6 +259,8 @@ Weave 系列共有三款插件，围绕 **读 → 记 → 排 → 复习** 组�
 ## English Documentation
 
 ![Weave Plugin Series — Review / Reader / Incremental Reading](./assets/readme/en-05-series-trinity.png)
+
+> **QQ group**: 967974195 · **Tutorial videos**: [Bilibili](https://space.bilibili.com/33138636) · [Xiaohongshu](https://www.xiaohongshu.com/user/profile/5c9ad1ae000000001102ca65) · **Docs**: [Tutorials](https://obsidian-weave.xyz/#tutorials-ir) · **Email**: tutaoyuan8@outlook.com
 
 **UI languages:** Simplified Chinese · Traditional Chinese · English · Japanese · Korean · Russian (more planned)
 
