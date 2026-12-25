@@ -26,6 +26,8 @@
 
 </div>
 
+![Weave 插件系列 — Review / Reader / Incremental Reading](./assets/readme/05-series-trinity.png)
+
 ---
 
 ## 中文文档
@@ -176,12 +178,12 @@ Weave 系列共有三款插件，围绕 **读 → 记 → 排 → 复习** 组�
 |------|------|
 | **Weave Incremental Reading**（本插件） | 阅读点、专题、日历调度、续读与来源回跳 |
 | **Weave Review**（主插件） | 记忆牌组、题库、摘录制卡、FSRS 复习 |
-| **Weave EPUB Reader** | 库内 EPUB 阅读、摘录与章节定位 |
+| **Weave Reader** | 库内 EPUB 阅读、摘录与章节定位 |
 
 | 需要… | 安装 |
 |-------|------|
 | 仅增量阅读队列 | 本插件 |
-| EPUB 库内读 + 章节续读 | 本插件 + Weave EPUB Reader |
+| EPUB 库内读 + 章节续读 | 本插件 + Weave Reader |
 | 制卡与间隔复习 | 本插件 + Weave Review |
 | 完整闭环 | 三款都装 |
 | PDF 选区精确定位 | 另装 [PDF++](https://github.com/RyotaUshio/obsidian-pdf-plus)，经「添加链接」纳入队列 |
@@ -214,7 +216,7 @@ Weave 系列共有三款插件，围绕 **读 → 记 → 排 → 复习** 组�
 
 #### 6. EPUB / PDF 续读还要装什么？
 
-- **EPUB 章节定位与回跳**：安装并启用 **Weave EPUB Reader**，并使用定位链接添加阅读点  
+- **EPUB 章节定位与回跳**：安装并启用 **Weave Reader**，并使用定位链接添加阅读点  
 - **PDF 选区定位**：使用 **PDF++** 生成的选区 / 书签链接再「添加链接」；仅有文件路径的阅读点无法精确到选区  
 - **PDF / EPUB 章节批量导入**：另需启用本插件的高级支持  
 
@@ -253,6 +255,8 @@ Weave 系列共有三款插件，围绕 **读 → 记 → 排 → 复习** 组�
 ---
 
 ## English Documentation
+
+![Weave Plugin Series — Review / Reader / Incremental Reading](./assets/readme/en-05-series-trinity.png)
 
 **UI languages:** Simplified Chinese · Traditional Chinese · English · Japanese · Korean · Russian (more planned)
 
@@ -409,12 +413,12 @@ There are exactly three Weave plugins. They compose around **read → capture �
 |--------|----------------|
 | **Weave Incremental Reading** (this plugin) | Reading points, topics, calendar scheduling, resume and source navigation |
 | **Weave Review** (main plugin) | Memory decks, question banks, excerpt-to-card, FSRS review |
-| **Weave EPUB Reader** | In-vault EPUB reading, excerpts, and chapter location |
+| **Weave Reader** | In-vault EPUB reading, excerpts, and chapter location |
 
 | Need… | Install |
 |-------|---------|
 | Incremental reading queue only | This plugin |
-| In-vault EPUB + chapter resume | This plugin + Weave EPUB Reader |
+| In-vault EPUB + chapter resume | This plugin + Weave Reader |
 | Cards and spaced review | This plugin + Weave Review |
 | Full loop | All three |
 | Precise PDF selection locations | Also [PDF++](https://github.com/RyotaUshio/obsidian-pdf-plus), then capture via **Add link** |
@@ -447,7 +451,7 @@ Business data lives in the vault data root (`.irdeck` topics, reading points, et
 
 #### 6. What else do I need for EPUB / PDF resume?
 
-- **EPUB chapter location and jump-back**: install and enable **Weave EPUB Reader**, and add reading points with location links  
+- **EPUB chapter location and jump-back**: install and enable **Weave Reader**, and add reading points with location links  
 - **PDF selection locations**: use **PDF++** selection / bookmark links with **Add link**; a bare file path cannot target a selection  
 - **Bulk PDF / EPUB chapter import**: also requires Premium support on this plugin  
 
